@@ -1,0 +1,605 @@
+"""TransitFit: fit a transit light curve by MCMC.
+
+The fit samples the quantities you can read off a light curve (depth, total
+duration, flat-bottom duration, period and mid-transit time) together with two
+limb-darkening coefficients and two terms that describe the data rather than
+the planet (a flux offset and a scaling of the error bars). Every parameter is
+sampled; nothing is solved for behind the scenes.
+"""
+
+import numpy as np
+import astropy.units as u
+
+from .model import transit_flux
+from .observables import observables_to_physical, max_flat_duration
+
+__all__ = ["TransitFit"]
+
+# name, unit, plot label, one-line description
+_PARAMS = [
+    ("t0", u.day, r"$t_0$", "mid-transit time (BJD)"),
+    ("P", u.day, r"$P$", "orbital period"),
+    ("delta_F", u.dimensionless_unscaled, r"$\Delta F$",
+     "transit depth without limb darkening, (Rp/R*)^2"),
+    ("t_14", u.hour, r"$t_{14}$", "total duration, first to fourth contact"),
+    ("t_23", u.hour, r"$t_{23}$", "flat-bottom duration, second to third contact"),
+    ("u1", u.dimensionless_unscaled, r"$u_1$", "limb darkening, linear term"),
+    ("u2", u.dimensionless_unscaled, r"$u_2$", "limb darkening, quadratic term"),
+    ("offset", u.dimensionless_unscaled, "offset",
+     "flux offset of the out-of-transit level from 1"),
+    ("error_scale", u.dimensionless_unscaled, "error scale",
+     "factor multiplying every error bar"),
+]
+NAMES = [p[0] for p in _PARAMS]
+UNITS = {p[0]: p[1] for p in _PARAMS}
+LABELS = {p[0]: p[2] for p in _PARAMS}
+DESCRIPTIONS = {p[0]: p[3] for p in _PARAMS}
+
+# Priors you must set yourself, and the ones that come with defaults.
+REQUIRED = ["t0", "P", "delta_F", "t_14", "t_23"]
+_DEFAULTS = {
+    "u1": (0.3, 0.0, 1.0),
+    "u2": (0.2, -0.5, 1.0),
+    "offset": (0.0, -0.01, 0.01),
+    "error_scale": (1.0, 0.2, 5.0),
+}
+_HOURS = 24.0
+
+
+def _as_number(name, value):
+    """Turn a number, astropy Quantity or astropy Time into a plain float in
+    the parameter's own unit."""
+    if value is None:
+        return None
+    if hasattr(value, "jd") and not hasattr(value, "unit"):
+        return float(value.jd)                       # astropy Time
+    if hasattr(value, "unit"):
+        try:
+            return float(value.to_value(UNITS[name]))
+        except u.UnitConversionError:
+            raise ValueError(
+                f"{name} needs a value in {UNITS[name] or 'no unit'}; "
+                f"you gave one in {value.unit}.") from None
+    return float(value)
+
+
+def _rounded(median, minus, plus):
+    """Median and its two uncertainties as text, to two significant figures
+    of the smaller uncertainty, so a table never hides the digits that
+    matter (a mid-transit time, say) or prints ones that do not."""
+    smallest = min(abs(minus), abs(plus))
+    if not np.isfinite(smallest) or smallest <= 0:
+        return f"{median:.6g}", f"{minus:.2g}", f"{plus:.2g}"
+    decimals = max(0, 1 - int(np.floor(np.log10(smallest))))
+    return (f"{median:.{decimals}f}", f"{minus:.{decimals}f}",
+            f"{plus:.{decimals}f}")
+
+
+class TransitFit:
+    """A transit fit for one light curve.
+
+    Typical use::
+
+        fit = TransitFit.from_csv("lightcurve.csv")
+        fit.set_prior("delta_F", value=0.015, lower=0.005, upper=0.03)
+        ...                                  # t0, P, t_14, t_23 likewise
+        fit.check()
+        fit.run()
+        fit.summary()
+    """
+
+    def __init__(self, time, flux, flux_err):
+        time = np.asarray(getattr(time, "value", time), dtype=float)
+        flux = np.asarray(getattr(flux, "value", flux), dtype=float)
+        flux_err = np.asarray(getattr(flux_err, "value", flux_err), dtype=float)
+        if not (time.shape == flux.shape == flux_err.shape) or time.ndim != 1:
+            raise ValueError("time, flux and flux_err must be 1-D arrays of "
+                             "the same length.")
+        good = np.isfinite(time) & np.isfinite(flux) & np.isfinite(flux_err) \
+            & (flux_err > 0)
+        order = np.argsort(time[good])
+        self.time = time[good][order]
+        self.flux = flux[good][order]
+        self.flux_err = flux_err[good][order]
+        self.n_dropped = int(time.size - good.sum())
+
+        self._priors = {name: None for name in REQUIRED}
+        self._priors.update({k: tuple(v) for k, v in _DEFAULTS.items()})
+        self._fit_mask = np.ones(self.time.size, dtype=bool)   # points the fit uses
+        self.chain = None        # (steps, walkers, parameters), set by run()
+        self.log_prob_chain = None
+        self.burn = None
+
+    # ------------------------------------------------------------------ data
+    @classmethod
+    def from_csv(cls, path):
+        """Read a light curve with columns time, flux, flux_err (a header line
+        is fine, with or without a leading '#')."""
+        try:
+            data = np.loadtxt(path, delimiter=",", comments="#")
+        except ValueError:
+            data = np.loadtxt(path, delimiter=",", comments="#", skiprows=1)
+        if data.ndim != 2 or data.shape[1] < 3:
+            raise ValueError(f"{path} needs three columns: time, flux, flux_err.")
+        return cls(data[:, 0], data[:, 1], data[:, 2])
+
+    # ---------------------------------------------------------------- priors
+    def set_prior(self, name, value, lower, upper):
+        """Set the starting value and the allowed range of one parameter.
+
+        Durations (t_14, t_23) are in hours, t0 and P in days, unless you pass
+        astropy Quantities, which are converted for you.
+        """
+        if name not in NAMES:
+            raise KeyError(f"'{name}' is not a parameter. Choose from: "
+                           + ", ".join(NAMES))
+        self._priors[name] = tuple(_as_number(name, x)
+                                   for x in (value, lower, upper))
+        return self
+
+    @property
+    def priors(self):
+        """The current priors as {name: (value, lower, upper)}."""
+        return dict(self._priors)
+
+    def _prior_arrays(self):
+        missing = [n for n in NAMES if self._priors[n] is None
+                   or any(x is None for x in self._priors[n])]
+        if missing:
+            raise ValueError("Set a prior for: " + ", ".join(missing)
+                             + "  (use fit.set_prior)")
+        table = np.array([self._priors[n] for n in NAMES], dtype=float)
+        return table[:, 0], table[:, 1], table[:, 2]
+
+    # ----------------------------------------------------------------- model
+    @staticmethod
+    def _physical(theta):
+        """(k, b, a_rs, inc_deg) for a parameter vector, or None if the
+        observables do not describe a real transit."""
+        k, b, a_rs, inc = observables_to_physical(
+            theta[2], theta[3] / _HOURS, theta[4] / _HOURS, theta[1])
+        if not np.isfinite(a_rs):
+            return None
+        return k, b, a_rs, inc
+
+    def model_flux(self, theta, time=None):
+        """The model light curve for a parameter vector (in NAMES order)."""
+        physical = self._physical(theta)
+        if physical is None:
+            raise ValueError("These values do not describe a real transit.")
+        k, _, a_rs, inc = physical
+        time = self.time if time is None else np.asarray(time, dtype=float)
+        return transit_flux(time, theta[0], theta[1], k, a_rs, inc,
+                            theta[5], theta[6]) + theta[7]
+
+    def log_prior(self, theta, lower, upper):
+        if np.any(theta < lower) or np.any(theta > upper):
+            return -np.inf
+        u1, u2 = theta[5], theta[6]
+        # the star must be bright everywhere and brightest at the centre
+        if u1 < 0.0 or u1 + u2 > 1.0 or u1 + 2.0 * u2 < 0.0:
+            return -np.inf
+        if self._physical(theta) is None:
+            return -np.inf
+        return 0.0
+
+    def log_probability(self, theta, lower, upper):
+        if not np.isfinite(self.log_prior(theta, lower, upper)):
+            return -np.inf
+        use = self._fit_mask
+        sigma = theta[8] * self.flux_err[use]
+        resid = self.flux[use] - self.model_flux(theta, self.time[use])
+        return -0.5 * np.sum((resid / sigma) ** 2
+                             + np.log(2.0 * np.pi * sigma ** 2))
+
+    # ---------------------------------------------------------------- checks
+    def _dip_report(self, start, shift=0.0):
+        """Does the data actually dip where these values put the transits?
+
+        Compares the flux in the middle of each predicted transit with the flux
+        just outside it. Returns (folded_dip, folded_error, hit, missed), the
+        last two being lists of transit numbers; a transit is only judged when
+        one transit on its own is clear enough to judge.
+        """
+        t0, P, t14 = start[0] + shift, start[1], start[3] / _HOURS
+        orbit = np.round((self.time - t0) / P).astype(int)
+        dt = np.abs(self.time - t0 - orbit * P)
+        core = dt < 0.3 * t14
+        flank = (dt > 0.75 * t14) & (dt < 1.75 * t14)
+        if core.sum() < 5 or flank.sum() < 5:
+            return None
+
+        def dip(c, f):
+            depth = self.flux[f].mean() - self.flux[c].mean()
+            error = np.hypot(self.flux[c].std(ddof=1) / np.sqrt(c.sum()),
+                             self.flux[f].std(ddof=1) / np.sqrt(f.sum()))
+            return depth, error
+
+        folded, folded_error = dip(core, flank)
+        single = {}
+        for n in np.unique(orbit[core]):
+            c, f = core & (orbit == n), flank & (orbit == n)
+            if c.sum() >= 5 and f.sum() >= 5:
+                single[int(n)] = dip(c, f)
+        # transits that clearly dip on their own
+        hit = [n for n, (depth, error) in single.items() if depth > 4 * error]
+        missed = []
+        if hit:
+            typical = float(np.median([single[n][0] for n in hit]))
+            missed = [n for n, (depth, error) in single.items()
+                      if n not in hit and error < typical / 5
+                      and depth < typical / 3]
+        return folded, folded_error, hit, missed
+
+    def check(self, verbose=True):
+        """Look for mistakes that would waste a fit, and say how to fix them.
+        Returns True if there are no problems (warnings do not count)."""
+        problems, warnings = [], []
+        pri = self._priors
+        for name in NAMES:
+            if pri[name] is None:
+                problems.append(f"{name}: no prior set yet. Use "
+                                f"fit.set_prior(\"{name}\", value, lower, upper).")
+                continue
+            if any(x is None for x in pri[name]):
+                empty = [label for label, x in
+                         zip(("value", "lower", "upper"), pri[name]) if x is None]
+                problems.append(f"{name}: {', '.join(empty)} still "
+                                f"{'says' if len(empty) == 1 else 'say'} None. "
+                                f"Replace each None with your own number.")
+                continue
+            value, lower, upper = pri[name]
+            if not lower < upper:
+                problems.append(f"{name}: the lower bound ({lower:g}) must be "
+                                f"below the upper bound ({upper:g}). Swap them.")
+            elif not lower <= value <= upper:
+                problems.append(f"{name}: the starting value ({value:g}) is "
+                                f"outside its own bounds ({lower:g} to {upper:g}). "
+                                f"Move the value inside, or widen the bounds.")
+
+        if not problems:
+            start, lower, upper = self._prior_arrays()
+            t0, P, dF, t14, t23 = start[:5]
+            first, last = self.time[0], self.time[-1]
+            span = last - first
+            if not first <= t0 <= last:
+                text = (f"t0 = {t0:.4f} is not inside your light curve, which "
+                        f"runs from {first:.4f} to {last:.4f}. Use the time of a "
+                        f"transit you can see in your own data.")
+                for shift in (float(np.floor(first)), 2457000.0, 2400000.0,
+                              2400000.5):
+                    if first <= t0 + shift <= last:
+                        text += (f" Your light curve uses full BJD: did you "
+                                 f"mean {t0 + shift:.4f}?")
+                        break
+                problems.append(text)
+            if upper[2] >= 1 or dF >= 1:
+                problems.append(
+                    f"delta_F is a fraction of the star's light, so it must be "
+                    f"well below 1. If your depth is {dF:g} per cent, enter "
+                    f"{dF / 100:g}.")
+            elif lower[2] <= 0:
+                problems.append("delta_F: the lower bound must be above zero "
+                                "(a transit has to block some light).")
+            if t14 >= 0.5 * P * _HOURS:
+                problems.append(
+                    f"t_14 = {t14:g} h is longer than half the orbit "
+                    f"({0.5 * P * _HOURS:.1f} h). Check the units: durations "
+                    f"are in hours, the period in days.")
+            elif t23 >= t14:
+                problems.append(
+                    f"t_23 ({t23:g} h) must be shorter than t_14 ({t14:g} h): "
+                    f"the flat bottom is only part of the transit. Lower t_23.")
+            elif 0 < dF < 1:
+                longest = float(max_flat_duration(dF, t14 / _HOURS, P)) * _HOURS
+                if t23 > longest:
+                    problems.append(
+                        f"t_23 = {t23:g} h is too long for this depth and "
+                        f"duration. A transit of depth {dF:g} lasting {t14:g} h "
+                        f"has a flat bottom of at most {longest:.2f} h (a "
+                        f"planet crossing the centre of the star). Lower t_23 "
+                        f"below {longest:.2f} h, or raise t_14.")
+            if start[5] < 0 or start[5] + start[6] > 1 \
+                    or start[5] + 2 * start[6] < 0:
+                problems.append("u1 and u2 start at values no real star could "
+                                "have. The defaults (0.3 and 0.2) are safe.")
+            if not problems:
+                if t14 < 0.25:
+                    warnings.append(
+                        f"t_14 = {t14:g} h is only {t14 * 60:.0f} minutes. "
+                        f"Durations are in hours: if you measured {t14:g} days, "
+                        f"enter {t14 * _HOURS:g}.")
+                drift = 0.5 * (upper[1] - lower[1]) * span / P
+                if t14 >= 0.25 and drift > 0.5 * t14 / _HOURS:
+                    warnings.append(
+                        "The period range is wide enough that the model transit "
+                        f"could drift by {drift * _HOURS:.1f} h across your light "
+                        f"curve, more than half the transit duration. Narrow "
+                        f"the bounds on P.")
+                report = self._dip_report(start)
+                halfway = self._dip_report(start, shift=0.5 * P)
+                if t14 < 0.25:
+                    pass                       # the duration warning says it all
+                elif report is None:
+                    problems.append(
+                        "Too few data points fall in or around the transits "
+                        "these values predict. Check t0 and P against the plot "
+                        "of your whole light curve.")
+                else:
+                    folded, folded_error, hit, missed = report
+                    if not hit and folded < 3 * folded_error:
+                        warnings.append(
+                            "Your data do not dip where these values put the "
+                            "transits. Look at fit.plot_initial_guess(): t0 is "
+                            "probably off, so move it to the middle of a "
+                            "transit you can see.")
+                    elif missed:
+                        listed = ", ".join(f"{n:+d}" if n else "0" for n in missed)
+                        warnings.append(
+                            f"Your data dip where the model puts some transits "
+                            f"but not at transit {listed}. That is what a wrong "
+                            f"period looks like: the model drifts out of step "
+                            f"with the data. Look at the transit-by-transit "
+                            f"plot and correct P. If you worked P out from two "
+                            f"transits, check how many orbits lie between them.")
+                    if halfway is not None and folded > 3 * folded_error \
+                            and halfway[0] > 0.5 * folded \
+                            and halfway[0] > 3 * halfway[1]:
+                        warnings.append(
+                            f"Your data also dip halfway between the transits "
+                            f"these values predict. The real period may be half "
+                            f"of yours: try P = {0.5 * P:g}.")
+
+        if verbose:
+            for text in problems:
+                print("PROBLEM  " + text)
+            for text in warnings:
+                print("WARNING  " + text)
+            if not problems and not warnings:
+                print("All checks passed.")
+            elif not problems:
+                print("No problems; read the warnings before you run.")
+        return not problems
+
+    # ------------------------------------------------------------------- run
+    def _near_transit_mask(self, start, lower, upper):
+        """Points close enough to a transit to matter, and the half-width of
+        the window in hours. The window is 1.5 times the longest duration the
+        priors allow, widened by however far the priors let a transit move."""
+        t0, period = start[0], start[1]
+        orbits = np.round((self.time - t0) / period)
+        phase = self.time - t0 - orbits * period
+        slack = max(upper[0] - t0, t0 - lower[0]) + \
+            max(upper[1] - period, period - lower[1]) * np.max(np.abs(orbits))
+        half = 1.5 * upper[3] / _HOURS + slack
+        return np.abs(phase) < half, half * _HOURS
+
+    def _ball(self, rng, centre, scale, lower, upper, walkers):
+        """Walker starting positions scattered around ``centre``, every one of
+        them allowed by the priors."""
+        positions = np.empty((walkers, centre.size))
+        for i in range(walkers):
+            for _ in range(2000):
+                trial = centre + scale * rng.standard_normal(centre.size)
+                if np.isfinite(self.log_prior(trial, lower, upper)):
+                    positions[i] = trial
+                    break
+            else:
+                raise RuntimeError(
+                    "Could not place the walkers inside your priors. "
+                    "Run fit.check() and look at the starting values.")
+        return positions
+
+    def run(self, steps=4000, burn=None, walkers=40, warmup=500, seed=None,
+            progress=True, near_transit=True):
+        """Run the MCMC.
+
+        A warm-up comes first (two rounds of ``warmup`` steps, not kept) so
+        the walkers find the transit. Then ``steps`` steps are recorded, and
+        the first ``burn`` of those (a third, by default) are left out of the
+        results.
+
+        With ``near_transit`` (the default) only the data within a few hours
+        of each transit are fitted, so the out-of-transit level is measured
+        next to the transits rather than averaged over the whole light curve.
+        """
+        import emcee
+
+        if not self.check(verbose=False):
+            self.check(verbose=True)
+            raise ValueError("Fix the problems above, then run again.")
+        start, lower, upper = self._prior_arrays()
+        ndim = start.size
+        if near_transit:
+            self._fit_mask, half = self._near_transit_mask(start, lower, upper)
+            if progress:
+                print(f"Fitting the {int(self._fit_mask.sum())} data points within "
+                      f"{half:.1f} h of a transit (of {self.time.size}).")
+        else:
+            self._fit_mask = np.ones(self.time.size, dtype=bool)
+        rng = np.random.default_rng(seed)
+        sampler = emcee.EnsembleSampler(walkers, ndim, self.log_probability,
+                                        args=(lower, upper))
+        if seed is not None:
+            sampler._random.seed(seed)
+
+        width = upper - lower
+        positions = self._ball(rng, start, 0.01 * width, lower, upper, walkers)
+        if warmup:
+            if progress:
+                print(f"Warm-up: 2 x {warmup} steps to find the transit (not kept)")
+            state = sampler.run_mcmc(positions, warmup, progress=progress)
+            log_prob = sampler.get_log_prob()
+            chain = sampler.get_chain()
+            step, walker = np.unravel_index(np.argmax(log_prob), log_prob.shape)
+            best = chain[step, walker]
+            good = state.log_prob >= np.median(state.log_prob)
+            scale = np.maximum(np.std(state.coords[good], axis=0), 1e-9 * width)
+            sampler.reset()
+            positions = self._ball(rng, best, scale, lower, upper, walkers)
+            state = sampler.run_mcmc(positions, warmup, progress=progress)
+            positions = state.coords
+            sampler.reset()
+
+        if progress:
+            print(f"Sampling: {steps} steps with {walkers} walkers")
+        sampler.run_mcmc(positions, steps, progress=progress)
+        self.chain = sampler.get_chain()
+        self.log_prob_chain = sampler.get_log_prob()
+        self.burn = steps // 3 if burn is None else int(burn)
+        self.acceptance = float(np.mean(sampler.acceptance_fraction))
+        # Walkers that have settled all sample the same region, so their
+        # average log-probabilities agree to within a few. A large spread
+        # means some walkers are still on their way in.
+        per_walker = self.log_prob_chain[self.burn:].mean(axis=0)
+        self.walker_spread = float(per_walker.max() - per_walker.min())
+        try:
+            tau = emcee.autocorr.integrated_time(self.chain[self.burn:], tol=0)
+            self.autocorr_steps = float(np.nanmax(tau))
+        except Exception:
+            self.autocorr_steps = float("nan")
+        if progress:
+            kept = steps - self.burn
+            print(f"Done. Kept {kept} steps x {walkers} walkers = "
+                  f"{kept * walkers} samples.")
+            if np.isfinite(self.autocorr_steps):
+                # walkers take about `autocorr_steps` steps to forget where
+                # they were, so that many samples in a row count as one
+                independent = kept * walkers / self.autocorr_steps
+                verdict = ("enough" if independent >= 400 else
+                           "too few: run more steps before trusting the widths")
+                print(f"Those are worth about {independent:.0f} independent "
+                      f"samples (a walker takes about {self.autocorr_steps:.0f} "
+                      f"steps to forget where it was): {verdict}.")
+            if self.walker_spread > 10.0:
+                print("WARNING  The walkers do not agree with each other yet "
+                      f"(their average fit quality differs by {self.walker_spread:.0f}). "
+                      "Some are still finding the transit, which makes every "
+                      "uncertainty too wide. Run more steps.")
+            else:
+                print("The walkers agree with each other.")
+        return self
+
+    # --------------------------------------------------------------- results
+    def _need_run(self):
+        if self.chain is None:
+            raise RuntimeError("Nothing to show yet: call fit.run() first.")
+
+    @property
+    def flat_chain(self):
+        """Kept samples as a plain array, shape (samples, parameters)."""
+        self._need_run()
+        return self.chain[self.burn:].reshape(-1, self.chain.shape[-1])
+
+    @property
+    def samples(self):
+        """Kept samples as {name: astropy Quantity array}: the posterior of
+        each parameter, ready for your own calculations."""
+        flat = self.flat_chain
+        return {name: flat[:, i] * UNITS[name] for i, name in enumerate(NAMES)}
+
+    @property
+    def median(self):
+        """Median parameter vector of the kept samples."""
+        return np.median(self.flat_chain, axis=0)
+
+    @staticmethod
+    def _table(rows, columns):
+        try:
+            import pandas as pd
+            return pd.DataFrame(rows, columns=columns).set_index(columns[0])
+        except ImportError:
+            return rows
+
+    def summary(self):
+        """Median and 68% interval of every fitted parameter."""
+        flat = self.flat_chain
+        _, lower, upper = self._prior_arrays()
+        rows = []
+        for i, name in enumerate(NAMES):
+            lo, med, hi = np.percentile(flat[:, i], [15.87, 50.0, 84.13])
+            margin = 0.02 * (upper[i] - lower[i])
+            edge = ""
+            if lo - lower[i] < margin:
+                edge = "against lower bound"
+            elif upper[i] - hi < margin:
+                edge = "against upper bound"
+            unit = UNITS[name].to_string() or "-"
+            rows.append([name, *_rounded(med, med - lo, hi - med), unit, edge,
+                         DESCRIPTIONS[name]])
+        return self._table(rows, ["parameter", "median", "minus", "plus",
+                                  "unit", "prior edge", "meaning"])
+
+    def derived(self):
+        """Posterior of the physical parameters, from the exact geometry:
+        {name: astropy Quantity array} for k, b, a_rs and inc."""
+        flat = self.flat_chain
+        k, b, a_rs, inc = observables_to_physical(
+            flat[:, 2], flat[:, 3] / _HOURS, flat[:, 4] / _HOURS, flat[:, 1])
+        none = u.dimensionless_unscaled
+        return {"k": k * none, "b": b * none, "a_rs": a_rs * none,
+                "inc": inc * u.deg}
+
+    def derived_summary(self):
+        """Median and 68% interval of the derived physical parameters."""
+        meaning = {"k": "radius ratio Rp/R*", "b": "impact parameter",
+                   "a_rs": "scaled semi-major axis a/R*",
+                   "inc": "orbital inclination"}
+        rows = []
+        for name, values in self.derived().items():
+            lo, med, hi = np.percentile(values.value, [15.87, 50.0, 84.13])
+            rows.append([name, *_rounded(med, med - lo, hi - med),
+                         values.unit.to_string() or "-", meaning[name]])
+        return self._table(rows, ["parameter", "median", "minus", "plus",
+                                  "unit", "meaning"])
+
+    # ----------------------------------------------------------------- plots
+    # Three views of the same thing, from closest to the raw data to furthest:
+    # the whole light curve, each transit in its own panel, all transits folded.
+    def _start(self):
+        return self._prior_arrays()[0]
+
+    def _views(self, theta, draws, title, view):
+        from . import plots
+        makers = {
+            "lightcurve": lambda: plots.plot_lightcurve(
+                self, theta, draws=draws, title=title),
+            "transits": lambda: plots.plot_per_transit(
+                self, theta, draws=draws, title=title + ", transit by transit"),
+            "folded": lambda: plots.plot_folded(
+                self, theta, draws=draws, title=title),
+        }
+        if view == "all":
+            return [make() for make in makers.values()]
+        if view not in makers:
+            raise ValueError('view must be "all", "lightcurve", "transits" '
+                             'or "folded".')
+        return makers[view]()
+
+    def plot_data(self, start=None, end=None):
+        """Your light curve as observed, with no model: the plot to read your
+        starting values from. ``start`` and ``end`` zoom in, in the numbers
+        on the time axis."""
+        from . import plots
+        return plots.plot_data(self, start=start, end=end)
+
+    def plot_initial_guess(self, view="all"):
+        """Your starting values against the data. ``view`` picks one of
+        "lightcurve", "transits" or "folded"; the default draws all three."""
+        return self._views(self._start(), 0, "Initial guess", view)
+
+    def plot_fit(self, view="all", draws=30):
+        """The fitted model against the data, in the same three views. The
+        faint lines are ``draws`` models picked at random from your samples."""
+        self._need_run()
+        return self._views(self.median, draws, "Fitted model", view)
+
+    def plot_chains(self, **kwargs):
+        from . import plots
+        self._need_run()
+        return plots.plot_chains(self, **kwargs)
+
+    def plot_corner(self, **kwargs):
+        from . import plots
+        self._need_run()
+        return plots.plot_corner(self, **kwargs)

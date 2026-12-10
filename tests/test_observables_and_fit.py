@@ -1,0 +1,243 @@
+"""Tests for the observables mapping and the TransitFit class."""
+
+import numpy as np
+import pytest
+import astropy.units as u
+
+from transitprimer import (transit_flux, observables_to_physical,
+                          physical_to_observables, max_flat_duration,
+                          TransitFit)
+
+CASES = [  # k, b, a_rs, period [d]
+    (0.1209, 0.50, 8.76, 3.52475),
+    (0.05, 0.0, 15.0, 6.2),
+    (0.03, 0.90, 11.0, 9.5),
+    (0.15, 0.30, 3.2, 0.9),
+    (0.30, 0.65, 5.0, 2.0),
+]
+
+
+@pytest.mark.parametrize("k,b,a_rs,period", CASES)
+def test_round_trip(k, b, a_rs, period):
+    delta_F, t_14, t_23 = physical_to_observables(k, b, a_rs, period)
+    k2, b2, a2, inc2 = observables_to_physical(delta_F, t_14, t_23, period)
+    assert k2 == pytest.approx(k, rel=1e-10)
+    assert b2 == pytest.approx(b, abs=1e-7)
+    assert a2 == pytest.approx(a_rs, rel=1e-9)
+    # near b = 0 the inclination is ill-conditioned (b comes from a square
+    # root of a rounding-level number), hence the looser tolerance
+    assert inc2 == pytest.approx(np.degrees(np.arccos(b / a_rs)), abs=1e-5)
+
+
+@pytest.mark.parametrize("k,b,a_rs,period", CASES)
+def test_durations_are_the_model_contact_times(k, b, a_rs, period):
+    """t_14 and t_23 must be where the model light curve actually starts to
+    dip and where the planet is first fully on the disc."""
+    delta_F, t_14, t_23 = physical_to_observables(k, b, a_rs, period)
+    inc = np.degrees(np.arccos(b / a_rs))
+    eps = 2e-6 * period
+    for sign in (-1, 1):
+        outside = transit_flux(sign * (0.5 * t_14 + eps), 0.0, period, k,
+                               a_rs, inc, 0.0, 0.0)
+        inside = transit_flux(sign * (0.5 * t_14 - eps), 0.0, period, k,
+                              a_rs, inc, 0.0, 0.0)
+        assert outside == 1.0 and inside < 1.0
+        # with a uniform disc the flux is exactly 1 - k^2 between 2nd and 3rd
+        full = transit_flux(sign * (0.5 * t_23 - eps), 0.0, period, k,
+                            a_rs, inc, 0.0, 0.0)
+        partial = transit_flux(sign * (0.5 * t_23 + eps), 0.0, period, k,
+                               a_rs, inc, 0.0, 0.0)
+        assert full == pytest.approx(1.0 - k ** 2, abs=1e-12)
+        assert partial > 1.0 - k ** 2
+
+
+def test_invalid_observables_give_nan():
+    assert np.isnan(observables_to_physical(0.01, 3.0, 3.5, 80.0)[2])   # t23 > t14
+    assert np.isnan(observables_to_physical(-0.01, 3.0, 2.0, 80.0)[2])  # depth < 0
+    longest = max_flat_duration(0.0146, 3.0, 84.0)
+    assert np.isnan(observables_to_physical(0.0146, 3.0, longest * 1.01, 84.0)[2])
+    assert np.isfinite(observables_to_physical(0.0146, 3.0, longest * 0.99, 84.0)[2])
+
+
+def test_central_transit_has_the_longest_flat_bottom():
+    k, a_rs, period = 0.1, 9.0, 4.0
+    _, t_14, t_23 = physical_to_observables(k, 0.0, a_rs, period)
+    assert max_flat_duration(k ** 2, t_14, period) == pytest.approx(t_23, rel=1e-10)
+
+
+def _synthetic(seed=3, sigma=4e-4):
+    rng = np.random.default_rng(seed)
+    truth = dict(t0=2459000.3, P=4.1, k=0.08, b=0.35, a_rs=10.5, u1=0.35, u2=0.2)
+    time = 2458995.0 + np.arange(0, 26.0, 2.0 / 1440.0)
+    inc = np.degrees(np.arccos(truth["b"] / truth["a_rs"]))
+    flux = transit_flux(time, truth["t0"], truth["P"], truth["k"],
+                        truth["a_rs"], inc, truth["u1"], truth["u2"])
+    flux = flux + sigma * rng.standard_normal(time.size)
+    delta_F, t_14, t_23 = physical_to_observables(
+        truth["k"], truth["b"], truth["a_rs"], truth["P"])
+    truth.update(delta_F=delta_F, t_14=t_14 * 24, t_23=t_23 * 24)
+    return time, flux, np.full(time.size, sigma), truth
+
+
+def _with_priors(fit, truth):
+    fit.set_prior("t0", truth["t0"] + 0.004, truth["t0"] - 0.05, truth["t0"] + 0.05)
+    fit.set_prior("P", truth["P"] * 1.0002, truth["P"] * 0.998, truth["P"] * 1.002)
+    fit.set_prior("delta_F", 0.008, 0.002, 0.02)
+    fit.set_prior("t_14", 3.0 * u.hour, 1.5 * u.hour, 5.0 * u.hour)
+    fit.set_prior("t_23", 2.0, 0.2, 4.5)
+    return fit
+
+
+def test_quantities_are_converted():
+    time, flux, err, truth = _synthetic()
+    fit = TransitFit(time, flux, err)
+    fit.set_prior("t_14", 180 * u.min, 0.0625 * u.day, 5 * u.hour)
+    assert fit.priors["t_14"] == pytest.approx((3.0, 1.5, 5.0))
+    fit.set_prior("delta_F", 1.5 * u.percent, 0.5 * u.percent, 3 * u.percent)
+    assert fit.priors["delta_F"] == pytest.approx((0.015, 0.005, 0.03))
+    with pytest.raises(ValueError):
+        fit.set_prior("t_14", 3 * u.m, 1 * u.m, 5 * u.m)
+
+
+def test_check_catches_mistakes(capsys):
+    time, flux, err, truth = _synthetic()
+    fit = TransitFit(time, flux, err)
+    assert fit.check() is False                      # nothing set yet
+    _with_priors(fit, truth)
+    assert fit.check() is True
+    fit.set_prior("t_23", 3.5, 0.2, 4.5)             # longer than t_14 = 3
+    assert fit.check() is False
+    fit.set_prior("t_23", 2.95, 0.2, 4.5)            # shorter, but impossible
+    assert fit.check() is False
+    assert "at most" in capsys.readouterr().out
+    fit.set_prior("t_23", 2.0, 0.2, 4.5)
+    fit.set_prior("t0", truth["t0"] + 400, truth["t0"] + 399, truth["t0"] + 401)
+    assert fit.check() is False
+    fit.set_prior("t0", truth["t0"], truth["t0"] + 0.1, truth["t0"] - 0.1)
+    assert fit.check() is False                      # bounds the wrong way round
+
+
+def test_injection_recovery():
+    time, flux, err, truth = _synthetic()
+    fit = _with_priors(TransitFit(time, flux, err), truth)
+    fit.run(steps=600, warmup=300, walkers=32, seed=11, progress=False)
+    flat = fit.flat_chain
+    names = ["t0", "P", "delta_F", "t_14", "t_23"]
+    for i, name in enumerate(names):
+        lo, med, hi = np.percentile(flat[:, i], [15.87, 50, 84.13])
+        sigma = 0.5 * (hi - lo)
+        assert abs(med - truth[name]) < 4 * sigma, name
+    scale = np.median(flat[:, 8])
+    assert scale == pytest.approx(1.0, abs=0.05)
+    derived = fit.derived()
+    for name in ("k", "b", "a_rs"):
+        lo, med, hi = np.percentile(derived[name].value, [15.87, 50, 84.13])
+        assert abs(med - truth[name]) < 4 * 0.5 * (hi - lo), name
+    assert fit.samples["t_14"].unit == u.hour
+
+
+def test_check_notices_a_wrong_period_and_a_wrong_t0(capsys):
+    time, flux, err, truth = _synthetic()
+    fit = _with_priors(TransitFit(time, flux, err), truth)
+    assert fit.check() is True
+    assert "All checks passed" in capsys.readouterr().out
+    # a period 0.03 d out: the model drifts off the transits far from t0
+    fit.set_prior("P", truth["P"] + 0.03, truth["P"] + 0.02, truth["P"] + 0.04)
+    assert fit.check() is True                  # a warning, not a problem
+    assert "wrong period" in capsys.readouterr().out
+    # t0 half an orbit out: no dip where the model puts the transits
+    fit = _with_priors(TransitFit(time, flux, err), truth)
+    late = truth["t0"] + 0.5 * truth["P"]
+    fit.set_prior("t0", late, late - 0.05, late + 0.05)
+    assert fit.check() is True
+    assert "do not dip" in capsys.readouterr().out
+    # double the period: the data also dip halfway between predicted transits
+    fit = _with_priors(TransitFit(time, flux, err), truth)
+    fit.set_prior("P", 2 * truth["P"], 2 * truth["P"] - 0.01, 2 * truth["P"] + 0.01)
+    fit.check()
+    assert "half" in capsys.readouterr().out
+
+
+def test_impossible_values_still_plot(monkeypatch):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    monkeypatch.setattr(plt, "show", lambda *a, **k: None)
+    time, flux, err, truth = _synthetic()
+    fit = _with_priors(TransitFit(time, flux, err), truth)
+    fit.set_prior("t_23", 2.95, 0.2, 4.5)       # longer than a central transit allows
+    assert fit.check(verbose=False) is False
+    figures = fit.plot_initial_guess()          # must draw the data, not crash
+    assert len(figures) == 3
+    plt.close("all")
+
+
+def test_walkthrough_story():
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from transitprimer import walkthrough
+    steps = walkthrough._story()[4]
+    assert [s["accepted"] for s in steps] == [True, False, True, False, True]
+    assert steps[3]["alpha"] == pytest.approx(0.35, abs=0.005)
+    assert steps[4]["alpha"] == pytest.approx(0.60, abs=0.005)
+    assert all(np.isfinite(s["chi2_proposed"]) for s in steps)
+    for stage in range(walkthrough.n_stages()):
+        plt.close(walkthrough._draw_stage(stage))
+
+
+def test_simulated_transit_is_recovered(capsys):
+    from transitprimer import simulated_transit, SIMULATED_TRUTH
+    time, flux, err = simulated_transit()
+    assert time.shape == flux.shape == err.shape
+    fit = TransitFit(time, flux, err)
+    fit.set_prior("t0", 2460010.22, 2460010.12, 2460010.32)
+    fit.set_prior("P", 4.003, 3.993, 4.013)
+    fit.set_prior("delta_F", 0.012, 0.003, 0.03)
+    fit.set_prior("t_14", 3.0, 1.5, 5.0)
+    fit.set_prior("t_23", 1.5, 0.1, 4.5)
+    assert fit.check() is True
+    assert "All checks passed" in capsys.readouterr().out
+    fit.run(steps=1200, warmup=300, seed=2, progress=False)
+    flat = fit.flat_chain
+    for i, name in enumerate(["t0", "P", "delta_F", "t_14", "t_23"]):
+        lo, med, hi = np.percentile(flat[:, i], [15.87, 50, 84.13])
+        assert abs(med - SIMULATED_TRUTH[name]) < 4 * 0.5 * (hi - lo), name
+    # the deliberately bad period used in the notebook must be flagged
+    fit.set_prior("t0", 2460010.2, 2460010.1, 2460010.3)
+    fit.set_prior("P", 4.07, 4.05, 4.09)
+    fit.check()
+    assert "wrong period" in capsys.readouterr().out
+
+
+def test_plot_data_and_unfinished_priors(monkeypatch, capsys):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    monkeypatch.setattr(plt, "show", lambda *a, **k: None)
+    time, flux, err, truth = _synthetic()
+    fit = TransitFit(time, flux, err)            # no priors needed to look
+    assert fit.plot_data() is not None
+    first = float(np.floor(time[0]))
+    zoom = fit.plot_data(start=1.0, end=2.0)     # numbers on the time axis
+    same = fit.plot_data(start=first + 1.0, end=first + 2.0)   # or full BJD
+    assert zoom.axes[0].get_xlim() == same.axes[0].get_xlim() == (1.0, 2.0)
+    with pytest.raises(ValueError, match="no data"):
+        fit.plot_data(start=5000.0, end=5001.0)
+    with pytest.raises(ValueError, match="before"):
+        fit.plot_data(start=2.0, end=1.0)
+    plt.close("all")
+    # a prior left half filled in is reported, not a crash
+    fit = _with_priors(TransitFit(time, flux, err), truth)
+    fit.set_prior("P", None, None, None)
+    fit.set_prior("t0", truth["t0"], None, truth["t0"] + 0.1)
+    assert fit.check() is False
+    out = capsys.readouterr().out
+    assert "P: value, lower, upper still say None" in out
+    assert "t0: lower still says None" in out
+    # t0 typed as the number on the time axis
+    fit = _with_priors(TransitFit(time, flux, err), truth)
+    on_axis = truth["t0"] - first
+    fit.set_prior("t0", on_axis, on_axis - 0.05, on_axis + 0.05)
+    assert fit.check() is False
+    assert f"did you mean {truth['t0']:.4f}" in capsys.readouterr().out
