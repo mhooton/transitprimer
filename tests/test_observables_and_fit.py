@@ -241,3 +241,164 @@ def test_plot_data_and_unfinished_priors(monkeypatch, capsys):
     fit.set_prior("t0", on_axis, on_axis - 0.05, on_axis + 0.05)
     assert fit.check() is False
     assert f"did you mean {truth['t0']:.4f}" in capsys.readouterr().out
+
+
+# ------------------------------------------------------------------ grazing
+GRAZING = [  # k, b, a_rs, period [d]: all with 1 - k < b < 1 + k
+    (0.10, 0.95, 9.0, 4.0),
+    (0.10, 1.05, 9.0, 4.0),
+    (0.30, 1.20, 5.0, 2.0),
+    (0.05, 0.951, 15.0, 6.2),
+    (0.15, 1.00, 8.0, 3.0),
+]
+
+
+@pytest.mark.parametrize("k,b,a_rs,period", GRAZING)
+def test_grazing_round_trip(k, b, a_rs, period):
+    # without the switch a grazing transit has no t_23, as before
+    _, t_14, t_23 = physical_to_observables(k, b, a_rs, period)
+    assert np.isfinite(t_14) and np.isnan(t_23)
+    delta_F, t_14, t_23 = physical_to_observables(k, b, a_rs, period,
+                                                  grazing=True)
+    assert t_23 < 0.0
+    assert np.isnan(observables_to_physical(delta_F, t_14, t_23, period)[1])
+    k2, b2, a2, inc2 = observables_to_physical(delta_F, t_14, t_23, period,
+                                               grazing=True)
+    assert k2 == pytest.approx(k, rel=1e-10)
+    assert b2 == pytest.approx(b, rel=1e-9)
+    assert a2 == pytest.approx(a_rs, rel=1e-9)
+    assert inc2 == pytest.approx(np.degrees(np.arccos(b / a_rs)), abs=1e-7)
+
+
+def test_grazing_joins_on_at_zero():
+    """t_23 = 0 is the planet's limb touching the star's limb, b = 1 - k, and
+    the mapping is continuous through it."""
+    k, period, t_14 = 0.1, 4.0, 0.08
+    b = [observables_to_physical(k ** 2, t_14, t_23, period, grazing=True)[1]
+         for t_23 in (1e-7, 0.0, -1e-7)]
+    assert b[1] == pytest.approx(1.0 - k, abs=1e-12)
+    assert b[0] < b[1] < b[2]
+    assert b[2] - b[0] < 1e-6
+    # non-grazing values are unchanged by the switch
+    for k_, b_, a_, p_ in CASES:
+        obs = physical_to_observables(k_, b_, a_, p_)
+        assert physical_to_observables(k_, b_, a_, p_, grazing=True) == \
+            pytest.approx(obs)
+        assert observables_to_physical(*obs, p_, grazing=True) == \
+            pytest.approx(observables_to_physical(*obs, p_))
+    # a planet that misses the star has no durations at all
+    assert np.isnan(physical_to_observables(0.1, 1.2, 9.0, 4.0, grazing=True)[1])
+    assert np.isnan(physical_to_observables(0.1, 1.2, 9.0, 4.0, grazing=True)[2])
+
+
+def test_grazing_needs_a_negative_lower_bound(capsys):
+    time, flux, err, truth = _synthetic()
+    fit = _with_priors(TransitFit(time, flux, err), truth)
+    start, lower, upper = fit._prior_arrays()
+    grazing_point = start.copy()
+    grazing_point[4] = -0.5
+    assert fit.grazing is False
+    assert fit.log_prior(start, lower, upper) == 0.0
+    fit.set_prior("t_23", 2.0, -1.0, 4.5)
+    assert fit.grazing is True
+    start, lower, upper = fit._prior_arrays()
+    assert fit.log_prior(grazing_point, lower, upper) == 0.0
+    assert np.isfinite(fit.log_probability(grazing_point, lower, upper))
+    assert fit.check() is True
+    assert "NOTE" in capsys.readouterr().out
+    fit.set_prior("t_23", -0.5, -1.0, 4.5)           # may start grazing too
+    assert fit.check() is True
+    fit.set_prior("t_23", 2.0, -60.0, 4.5)           # beyond half the orbit
+    assert fit.check() is False
+
+
+def test_grazing_transit_is_recovered():
+    rng = np.random.default_rng(11)
+    k, b, a_rs, period, t0, sigma = 0.15, 1.0, 8.0, 3.0, 2459001.1, 3e-4
+    inc = np.degrees(np.arccos(b / a_rs))
+    time = 2458999.0 + np.arange(0, 13.0, 2.0 / 1440.0)
+    flux = transit_flux(time, t0, period, k, a_rs, inc, 0.3, 0.2)
+    flux = flux + sigma * rng.standard_normal(time.size)
+    _, t_14, t_23 = physical_to_observables(k, b, a_rs, period, grazing=True)
+    fit = TransitFit(time, flux, np.full(time.size, sigma))
+    fit.set_prior("t0", t0 + 0.002, t0 - 0.03, t0 + 0.03)
+    fit.set_prior("P", period, period * 0.999, period * 1.001)
+    fit.set_prior("delta_F", 0.02, 0.004, 0.09)
+    fit.set_prior("t_14", t_14 * 24 * 1.05, 0.5 * t_14 * 24, 2 * t_14 * 24)
+    fit.set_prior("t_23", 0.2, -2.0, 2.0)
+    fit.run(steps=1500, warmup=300, seed=5, progress=False)
+    samples = fit.samples
+    assert np.median(samples["t_23"].value) < 0.0
+    assert np.median(samples["t_14"].value) == pytest.approx(t_14 * 24, rel=0.05)
+    derived = fit.derived()
+    assert np.all(np.isfinite(derived["b"].value))
+    # b and k trade off in a grazing transit, so only b is checked, loosely
+    assert np.median(derived["b"].value) == pytest.approx(b, abs=0.12)
+    assert "grazing" in fit.summary().loc["t_23", "meaning"]
+
+
+# ------------------------------------------------- priors table and checks
+def _priors_file(tmp_path, truth, open_rows=("t0", "P", "delta_F")):
+    rows = {"t0": (truth["t0"], truth["t0"] - 0.05, truth["t0"] + 0.05),
+            "P": (truth["P"], truth["P"] * 0.998, truth["P"] * 1.002),
+            "delta_F": (0.008, 0.002, 0.02), "t_14": (3.0, 1.5, 5.0),
+            "t_23": (2.0, 0.2, 4.5), "u1": (0.3, 0.0, 1.0)}
+    lines = ["name,value,lower,upper"]
+    for name, numbers in rows.items():
+        cells = ("<VALUE>", "<LOWER>", "<UPPER>") if name in open_rows \
+            else numbers
+        lines.append(",".join([name, *map(str, cells)]))
+    path = tmp_path / "priors.csv"
+    path.write_text("\n".join(lines) + "\n")
+    return path, rows
+
+
+def test_priors_from_csv(tmp_path):
+    time, flux, err, truth = _synthetic()
+    path, rows = _priors_file(tmp_path, truth)
+    fit = TransitFit(time, flux, err)
+    blank = {"value": None, "lower": None, "upper": None}
+
+    with pytest.raises(ValueError) as error:         # nothing filled in
+        fit.set_priors_from_csv(path, {name: dict(blank) for name in rows})
+    assert "t0: still needs value, lower, upper" in str(error.value)
+    assert fit.priors["t0"] is None                  # and nothing was set
+
+    filled = {"t0": dict(zip(("value", "lower", "upper"), rows["t0"])),
+              "P": rows["P"],                         # a plain tuple is fine
+              "delta_F": {"value": 0.008, "lower": 0.002, "upper": None},
+              "t_14": {"value": 3.0, "lower": 1.5, "upper": 5.0}}
+    with pytest.raises(ValueError) as error:
+        fit.set_priors_from_csv(path, filled)
+    assert "delta_F: still needs upper" in str(error.value)
+    assert "t_14: is already set" in str(error.value)
+
+    filled["delta_F"]["upper"] = 0.02
+    filled["t_14"] = dict(blank)
+    filled["t_23"] = dict(blank)
+    assert fit.set_priors_from_csv(path, filled) == ["t0", "P", "delta_F"]
+    assert fit.priors["delta_F"] == pytest.approx((0.008, 0.002, 0.02))
+    assert fit.priors["t_14"] == pytest.approx((3.0, 1.5, 5.0))
+    assert fit.priors["u2"] == pytest.approx((0.2, -0.5, 1.0))   # default kept
+    assert fit.check(verbose=False) is True
+
+
+def test_check_measured_to_and_long_period(capsys):
+    time, flux, err, truth = _synthetic()
+    fit = _with_priors(TransitFit(time, flux, err), truth)
+    assert fit.check() is True
+    assert "All checks passed." in capsys.readouterr().out
+    # the period prior is +-0.2% wide; a measurement good to 1% cannot back it
+    assert fit.check(measured_to={"P": 0.01 * truth["P"],
+                                  "t0": 15 * u.min}) is True
+    out = capsys.readouterr().out
+    assert "WARNING  P: your prior is" in out and "t0:" not in out
+    assert fit.check(measured_to={"t0": 3 * u.hour}) is True
+    assert "WARNING  t0:" in capsys.readouterr().out
+    with pytest.raises(KeyError):
+        fit.check(measured_to={"period": 0.01})
+    # one transit only: a period cannot be measured from it
+    keep = np.abs(time - truth["t0"]) < 1.0
+    short = _with_priors(TransitFit(time[keep], flux[keep], err[keep]), truth)
+    short.check()
+    assert "fewer than two transits" in capsys.readouterr().out

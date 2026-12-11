@@ -42,7 +42,33 @@ and rejects proposals.
 - `tools/install_to_course.py` copies the package into a folder on a Google
   Drive for desktop mount in a way Drive reliably uploads, for use from Colab.
 
-Grazing transits cannot be represented (`t_23` must be positive).
+## Grazing transits
+
+A transit normally needs `t_23` above zero. Give `t_23` a negative lower
+bound and the fit also explores grazing transits, where the planet never
+moves fully onto the star:
+
+```python
+fit.set_prior("t_23", value=0.3 * u.hour, lower=-2.0 * u.hour, upper=2.0 * u.hour)
+```
+
+A negative `t_23` is not a time you could measure. It continues the same
+formula past the point where the flat bottom shrinks to nothing: zero is the
+planet's edge just reaching the star's edge (`b = 1 - k`), and more negative
+values are shallower grazes, up to `b = 1 + k`. Two cautions. The shape of a
+grazing transit barely separates the planet's size from its path across the
+star, so expect wide, lopsided results for `delta_F` and `t_23`. And a uniform
+prior that reaches far below zero gives grazing transits a lot of room, so
+let it go no more negative than your data need (`-t_14` reaches roughly
+`b = 1`). `fit.check()` prints a note whenever grazing transits are allowed.
+
+## Priors from a table
+
+`fit.set_priors_from_csv(path, filled)` reads a table with the columns
+`name, value, lower, upper`. Cells holding `<VALUE>`, `<LOWER>` or `<UPPER>`
+are blanks, filled from the dictionary you pass; it refuses to go on until you
+have supplied exactly the blanks. `fit.check(measured_to={"P": 0.002})` also
+warns when a prior is narrower than the measurement it started from.
 
 ## Licence
 

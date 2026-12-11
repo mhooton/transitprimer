@@ -7,6 +7,8 @@ the planet (a flux offset and a scaling of the error bars). Every parameter is
 sampled; nothing is solved for behind the scenes.
 """
 
+import csv
+
 import numpy as np
 import astropy.units as u
 
@@ -44,6 +46,8 @@ _DEFAULTS = {
     "error_scale": (1.0, 0.2, 5.0),
 }
 _HOURS = 24.0
+# What a priors table shows in the cells left for you to fill in.
+PLACEHOLDERS = ("<VALUE>", "<LOWER>", "<UPPER>")
 
 
 def _as_number(name, value):
@@ -129,6 +133,13 @@ class TransitFit:
 
         Durations (t_14, t_23) are in hours, t0 and P in days, unless you pass
         astropy Quantities, which are converted for you.
+
+        A transit normally needs ``t_23`` above zero. Give ``t_23`` a negative
+        lower bound and the fit also explores grazing transits, where the
+        planet never moves fully onto the star: those are the negative values
+        (see ``transitprimer.observables``). A uniform prior that reaches far
+        below zero gives grazing transits a lot of room, so let it go no more
+        negative than your data need.
         """
         if name not in NAMES:
             raise KeyError(f"'{name}' is not a parameter. Choose from: "
@@ -137,10 +148,72 @@ class TransitFit:
                                    for x in (value, lower, upper))
         return self
 
+    def set_priors_from_csv(self, path, filled=None):
+        """Set priors from a table, with your own numbers for its blanks.
+
+        The file has the columns name, value, lower, upper and one row per
+        parameter. A cell holds a number or a placeholder (<VALUE>, <LOWER>
+        or <UPPER>). ``filled`` supplies the rows that have placeholders, as
+        {name: {"value": ..., "lower": ..., "upper": ...}} or
+        {name: (value, lower, upper)}; entries left as None are ignored.
+
+        Nothing is set unless ``filled`` covers exactly the rows the file
+        leaves open: a ValueError lists what is missing and what should have
+        been left alone. Returns the names of the rows you were asked to set.
+        """
+        with open(path, newline="") as handle:
+            rows = [{(k or "").strip().lstrip("#").strip(): (v or "").strip()
+                     for k, v in row.items()} for row in csv.DictReader(handle)]
+        fields = ("value", "lower", "upper")
+        if not rows or any(f not in rows[0] for f in ("name",) + fields):
+            raise ValueError(f"{path} needs the columns name, value, lower, "
+                             f"upper.")
+        table = {row["name"]: [row[f] for f in fields] for row in rows}
+        unknown = [name for name in table if name not in NAMES]
+        if unknown:
+            raise ValueError(f"{path} has rows that are not parameters: "
+                             + ", ".join(unknown))
+        needed = [name for name, cells in table.items()
+                  if any(c in PLACEHOLDERS or c == "" for c in cells)]
+
+        supplied = {}
+        for name, entry in (filled or {}).items():
+            if isinstance(entry, dict):
+                entry = [entry.get(f) for f in fields]
+            entry = list(entry)
+            if any(x is not None for x in entry):
+                supplied[name] = entry
+        problems = []
+        for name in needed:
+            entry = supplied.get(name, [None, None, None])
+            missing = [f for f, x in zip(fields, entry) if x is None]
+            if missing:
+                problems.append(f"   - {name}: still needs {', '.join(missing)}")
+        for name in sorted(set(supplied) - set(needed)):
+            problems.append(f"   - {name}: is already set in your file, so "
+                            f"leave it as None")
+        if problems:
+            raise ValueError("\n".join(problems))
+
+        for name, cells in table.items():
+            if name in needed:
+                self.set_prior(name, *supplied[name])
+            else:
+                self.set_prior(name, *(float(c) for c in cells))
+        return needed
+
     @property
     def priors(self):
         """The current priors as {name: (value, lower, upper)}."""
         return dict(self._priors)
+
+    @property
+    def grazing(self):
+        """True if the priors let ``t_23`` go negative, so that grazing
+        transits are explored."""
+        prior = self._priors["t_23"]
+        return bool(prior is not None and prior[1] is not None
+                    and prior[1] < 0.0)
 
     def _prior_arrays(self):
         missing = [n for n in NAMES if self._priors[n] is None
@@ -152,12 +225,12 @@ class TransitFit:
         return table[:, 0], table[:, 1], table[:, 2]
 
     # ----------------------------------------------------------------- model
-    @staticmethod
-    def _physical(theta):
+    def _physical(self, theta):
         """(k, b, a_rs, inc_deg) for a parameter vector, or None if the
         observables do not describe a real transit."""
         k, b, a_rs, inc = observables_to_physical(
-            theta[2], theta[3] / _HOURS, theta[4] / _HOURS, theta[1])
+            theta[2], theta[3] / _HOURS, theta[4] / _HOURS, theta[1],
+            grazing=self.grazing)
         if not np.isfinite(a_rs):
             return None
         return k, b, a_rs, inc
@@ -231,10 +304,17 @@ class TransitFit:
                       and depth < typical / 3]
         return folded, folded_error, hit, missed
 
-    def check(self, verbose=True):
+    def check(self, verbose=True, measured_to=None):
         """Look for mistakes that would waste a fit, and say how to fix them.
-        Returns True if there are no problems (warnings do not count)."""
-        problems, warnings = [], []
+        Returns True if there are no problems (warnings do not count).
+
+        ``measured_to`` is optional: {name: precision}, saying how well the
+        measurement behind a starting value is known (in the parameter's own
+        unit, or as an astropy Quantity). A prior that is narrower than that
+        on either side of its middle gets a warning, because the data you
+        started from cannot justify it.
+        """
+        problems, warnings, notes = [], [], []
         pri = self._priors
         for name in NAMES:
             if pri[name] is None:
@@ -286,6 +366,11 @@ class TransitFit:
                     f"t_14 = {t14:g} h is longer than half the orbit "
                     f"({0.5 * P * _HOURS:.1f} h). Check the units: durations "
                     f"are in hours, the period in days.")
+            elif self.grazing and abs(lower[4]) >= 0.5 * P * _HOURS:
+                problems.append(
+                    f"t_23: the lower bound ({lower[4]:g} h) reaches further "
+                    f"below zero than half the orbit ({0.5 * P * _HOURS:.1f} "
+                    f"h). Bring it closer to zero.")
             elif t23 >= t14:
                 problems.append(
                     f"t_23 ({t23:g} h) must be shorter than t_14 ({t14:g} h): "
@@ -303,12 +388,44 @@ class TransitFit:
                     or start[5] + 2 * start[6] < 0:
                 problems.append("u1 and u2 start at values no real star could "
                                 "have. The defaults (0.3 and 0.2) are safe.")
+            if not problems and t23 <= 0 and self._physical(start) is None:
+                problems.append(
+                    f"t_23 = {t23:g} h is too far below zero for a transit "
+                    f"lasting {t14:g} h: a graze that slight would put the "
+                    f"planet's orbit inside the star. Move t_23 towards zero.")
+            if self.grazing:
+                notes.append(
+                    f"t_23 may go as low as {lower[4]:g} h. Negative values "
+                    f"are grazing transits, where the planet never moves "
+                    f"fully onto the star. If you did not mean to allow "
+                    f"them, set the lower bound of t_23 just above zero.")
             if not problems:
                 if t14 < 0.25:
                     warnings.append(
                         f"t_14 = {t14:g} h is only {t14 * 60:.0f} minutes. "
                         f"Durations are in hours: if you measured {t14:g} days, "
                         f"enter {t14 * _HOURS:g}.")
+                if 2 * P > span:
+                    warnings.append(
+                        f"A period of {P:g} d is long for a light curve "
+                        f"lasting {span:.1f} d: it may hold fewer than two "
+                        f"transits, and one transit cannot measure a period.")
+                for name, precision in (measured_to or {}).items():
+                    if name not in NAMES:
+                        raise KeyError(f"'{name}' is not a parameter. Choose "
+                                       "from: " + ", ".join(NAMES))
+                    precision = abs(_as_number(name, precision))
+                    i = NAMES.index(name)
+                    half = 0.5 * (upper[i] - lower[i])
+                    if half < precision:
+                        unit = UNITS[name].to_string()
+                        unit = f" {unit}" if unit else ""
+                        warnings.append(
+                            f"{name}: your prior is {half:.3g}{unit} wide "
+                            f"either side of its middle, but the measurement "
+                            f"you started from is only good to about "
+                            f"{precision:.3g}{unit}. That measurement cannot "
+                            f"justify a prior this narrow: widen it.")
                 drift = 0.5 * (upper[1] - lower[1]) * span / P
                 if t14 >= 0.25 and drift > 0.5 * t14 / _HOURS:
                     warnings.append(
@@ -355,6 +472,8 @@ class TransitFit:
                 print("PROBLEM  " + text)
             for text in warnings:
                 print("WARNING  " + text)
+            for text in notes:
+                print("NOTE     " + text)
             if not problems and not warnings:
                 print("All checks passed.")
             elif not problems:
@@ -525,8 +644,11 @@ class TransitFit:
             elif upper[i] - hi < margin:
                 edge = "against upper bound"
             unit = UNITS[name].to_string() or "-"
+            meaning = DESCRIPTIONS[name]
+            if name == "t_23" and self.grazing:
+                meaning += " (negative: a grazing transit)"
             rows.append([name, *_rounded(med, med - lo, hi - med), unit, edge,
-                         DESCRIPTIONS[name]])
+                         meaning])
         return self._table(rows, ["parameter", "median", "minus", "plus",
                                   "unit", "prior edge", "meaning"])
 
@@ -535,7 +657,8 @@ class TransitFit:
         {name: astropy Quantity array} for k, b, a_rs and inc."""
         flat = self.flat_chain
         k, b, a_rs, inc = observables_to_physical(
-            flat[:, 2], flat[:, 3] / _HOURS, flat[:, 4] / _HOURS, flat[:, 1])
+            flat[:, 2], flat[:, 3] / _HOURS, flat[:, 4] / _HOURS, flat[:, 1],
+            grazing=self.grazing)
         none = u.dimensionless_unscaled
         return {"k": k * none, "b": b * none, "a_rs": a_rs * none,
                 "inc": inc * u.deg}
