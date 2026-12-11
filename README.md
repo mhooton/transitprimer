@@ -43,3 +43,7 @@ and rejects proposals.
   Drive for desktop mount in a way Drive reliably uploads, for use from Colab.
 
 Grazing transits cannot be represented (`t_23` must be positive).
+
+## Licence
+
+BSD 3-Clause. See `LICENSE`.
