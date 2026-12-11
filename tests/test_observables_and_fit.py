@@ -402,3 +402,124 @@ def test_check_measured_to_and_long_period(capsys):
     short = _with_priors(TransitFit(time[keep], flux[keep], err[keep]), truth)
     short.check()
     assert "fewer than two transits" in capsys.readouterr().out
+
+
+# ------------------------------------------------------ several light curves
+def _two_sectors(seed=4):
+    """The planet of _synthetic observed twice, about two years apart, with a
+    different flux offset in each light curve and error bars that are too
+    small by half in the second."""
+    rng = np.random.default_rng(seed)
+    truth = dict(t0=2459000.3, P=4.1, k=0.08, b=0.35, a_rs=10.5, u1=0.35, u2=0.2)
+    inc = np.degrees(np.arccos(truth["b"] / truth["a_rs"]))
+    parts = []
+    for name, start, offset, sigma, quoted in (("A", 2458995.0, 3e-4, 4e-4, 4e-4),
+                                               ("B", 2459715.0, -2e-4, 6e-4, 4e-4)):
+        time = start + np.arange(0, 20.0, 2.0 / 1440.0)
+        flux = transit_flux(time, truth["t0"], truth["P"], truth["k"],
+                            truth["a_rs"], inc, truth["u1"], truth["u2"])
+        flux = flux + offset + sigma * rng.standard_normal(time.size)
+        parts.append((name, time, flux, np.full(time.size, quoted)))
+    delta_F, t_14, t_23 = physical_to_observables(
+        truth["k"], truth["b"], truth["a_rs"], truth["P"])
+    truth.update(delta_F=delta_F, t_14=t_14 * 24, t_23=t_23 * 24)
+    return parts, truth
+
+
+def _joint(parts):
+    return TransitFit(np.concatenate([p[1] for p in parts]),
+                      np.concatenate([p[2] for p in parts]),
+                      np.concatenate([p[3] for p in parts]),
+                      sector=np.concatenate([np.full(p[1].size, p[0])
+                                             for p in parts]))
+
+
+def test_several_light_curves_have_their_own_offsets(tmp_path, monkeypatch):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    monkeypatch.setattr(plt, "show", lambda *a, **k: None)
+    parts, truth = _two_sectors()
+    fit = _joint(parts)
+    assert fit.n_sectors == 2 and fit.sector_names == ["A", "B"]
+    assert fit.names[:7] == ["t0", "P", "delta_F", "t_14", "t_23", "u1", "u2"]
+    assert fit.names[7:] == ["offset_A", "error_scale_A",
+                             "offset_B", "error_scale_B"]
+    fit.set_prior("t0", truth["t0"] + 0.003, truth["t0"] - 0.05, truth["t0"] + 0.05)
+    fit.set_prior("P", truth["P"] + 2e-5, truth["P"] - 2e-4, truth["P"] + 2e-4)
+    fit.set_prior("delta_F", 0.008, 0.002, 0.02)
+    fit.set_prior("t_14", 3.0, 1.5, 5.0)
+    fit.set_prior("t_23", 2.0, 0.2, 4.5)
+    fit.set_prior("offset", 0.0, -0.02, 0.02)        # both light curves at once
+    assert fit.priors["offset_A"] == fit.priors["offset_B"] == (0.0, -0.02, 0.02)
+    with pytest.raises(KeyError):
+        fit.set_prior("offset_C", 0.0, -0.01, 0.01)
+    assert fit.check(verbose=False) is True
+    fit.plot_data(); fit.plot_initial_guess()
+
+    fit.run(steps=1500, warmup=300, seed=2, progress=False)
+    assert fit.chain.shape[1:] == (40, 11)
+    table = fit.summary()
+    values = {name: float(table.loc[name, "median"]) for name in fit.names}
+    errors = {name: 0.5 * (float(table.loc[name, "minus"])
+                           + float(table.loc[name, "plus"])) for name in fit.names}
+    assert values["offset_A"] == pytest.approx(3e-4, abs=5 * errors["offset_A"])
+    assert values["offset_B"] == pytest.approx(-2e-4, abs=5 * errors["offset_B"])
+    assert values["offset_A"] - values["offset_B"] > 3e-4
+    assert values["error_scale_A"] == pytest.approx(1.0, abs=0.06)
+    assert values["error_scale_B"] == pytest.approx(1.5, abs=0.09)
+    assert values["delta_F"] == pytest.approx(truth["delta_F"], abs=5 * errors["delta_F"])
+    assert values["P"] == pytest.approx(truth["P"], abs=5 * errors["P"])
+    # two years between the light curves pin the period down far better
+    # than twenty days can
+    assert errors["P"] < 2e-5
+    theta = fit.median
+    assert fit.offsets(theta, [parts[0][1][5], parts[1][1][5]]) == \
+        pytest.approx([values["offset_A"], values["offset_B"]], abs=1e-6)
+    fit.plot_fit(); fit.plot_chains(); fit.plot_corner()
+    assert set(fit.samples) == set(fit.names)
+
+    # the same from files, and one light curve keeps the plain names
+    paths = {}
+    for name, time, flux, err in parts:
+        paths[name] = tmp_path / f"TESS_{name}.csv"
+        np.savetxt(paths[name], np.column_stack([time, flux, err]),
+                   delimiter=",", header="time,flux,flux_err")
+    again = TransitFit.from_csvs(paths)
+    assert again.names == fit.names and again.time.size == fit.time.size
+    assert TransitFit.from_csvs(list(paths.values())).sector_names == \
+        ["TESS_A", "TESS_B"]
+    one = TransitFit.from_csvs({"A": paths["A"]})
+    assert one.n_sectors == 1 and one.names[7:] == ["offset", "error_scale"]
+
+
+def test_derived_with_a_star():
+    time, flux, err, truth = _synthetic()
+    fit = _with_priors(TransitFit(time, flux, err), truth)
+    fit.run(steps=600, warmup=200, seed=1, progress=False)
+    plain = fit.derived()
+    assert set(plain) == {"k", "b", "a_rs", "inc"}
+    fixed = fit.derived(r_star=0.9, t_eff=5000 * u.K)
+    assert set(fixed) == {"k", "b", "a_rs", "inc", "Rp", "a", "T_eq"}
+    k, a_rs = plain["k"].value, plain["a_rs"].value
+    assert fixed["Rp"].to_value(u.R_sun) == pytest.approx(0.9 * k)
+    assert fixed["a"].to_value(u.R_sun) == pytest.approx(0.9 * a_rs)
+    assert fixed["T_eq"].to_value(u.K) == pytest.approx(5000 / np.sqrt(2 * a_rs))
+    assert fixed["Rp"].unit == u.R_earth and fixed["a"].unit == u.AU
+    # an uncertain star widens the planet's radius, and only that
+    drawn = fit.derived(r_star=(0.9, 0.09), t_eff=(5000, 100))
+    assert np.std(drawn["Rp"].value) > 2 * np.std(fixed["Rp"].value)
+    assert np.std(drawn["Rp"].value / k) == pytest.approx(
+        0.09 * (u.R_sun / u.R_earth).to(1), rel=0.05)
+    assert np.all(drawn["Rp"].value > 0)
+    lopsided = fit.derived(r_star=(0.9 * u.R_sun, 0.01 * u.R_sun, 0.2 * u.R_sun))
+    ratio = lopsided["Rp"].to_value(u.R_sun) / k
+    assert np.mean(ratio > 0.9) == pytest.approx(0.5, abs=0.02)
+    assert np.percentile(ratio, 84.13) - 0.9 > 5 * (0.9 - np.percentile(ratio, 15.87))
+    assert "T_eq" not in lopsided
+    with pytest.raises(ValueError):
+        fit.derived(t_eff=5000)
+    with pytest.raises(ValueError):
+        fit.derived(r_star=(0.9, 0.1, 0.1, 0.1))
+    table = fit.derived_summary(r_star=(0.9, 0.09), t_eff=(5000, 100))
+    assert list(table.index) == ["k", "b", "a_rs", "inc", "Rp", "a", "T_eq"]

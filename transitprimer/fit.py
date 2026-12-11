@@ -50,21 +50,53 @@ _HOURS = 24.0
 PLACEHOLDERS = ("<VALUE>", "<LOWER>", "<UPPER>")
 
 
-def _as_number(name, value):
+def _as_number(name, value, unit=None):
     """Turn a number, astropy Quantity or astropy Time into a plain float in
     the parameter's own unit."""
     if value is None:
         return None
+    unit = UNITS[name] if unit is None else unit
     if hasattr(value, "jd") and not hasattr(value, "unit"):
         return float(value.jd)                       # astropy Time
     if hasattr(value, "unit"):
         try:
-            return float(value.to_value(UNITS[name]))
+            return float(value.to_value(unit))
         except u.UnitConversionError:
             raise ValueError(
-                f"{name} needs a value in {UNITS[name] or 'no unit'}; "
+                f"{name} needs a value in {unit or 'no unit'}; "
                 f"you gave one in {value.unit}.") from None
     return float(value)
+
+
+def _draw(spec, size, rng, unit, what):
+    """Random values for a measured quantity given as a single value,
+    (value, uncertainty) or (value, minus, plus). Draws are Gaussian (two
+    half-Gaussians if the uncertainties differ) and always positive."""
+    if isinstance(spec, u.Quantity):
+        spec = tuple(spec) if spec.shape else (spec,)
+    elif not isinstance(spec, (tuple, list, np.ndarray)):
+        spec = (spec,)
+    numbers = [float(x.to_value(unit)) if hasattr(x, "unit") else float(x)
+               for x in spec]
+    if len(numbers) == 1:
+        return np.full(size, numbers[0])
+    if len(numbers) == 2:
+        value, minus, plus = numbers[0], numbers[1], numbers[1]
+    elif len(numbers) == 3:
+        value, minus, plus = numbers
+    else:
+        raise ValueError(f"{what} takes a value, (value, uncertainty) or "
+                         f"(value, minus, plus).")
+    if value <= 0 or minus < 0 or plus < 0:
+        raise ValueError(f"{what} must be positive, with uncertainties that "
+                         f"are not negative.")
+    out = np.empty(size)
+    todo = np.ones(size, dtype=bool)
+    while todo.any():
+        z = rng.standard_normal(int(todo.sum()))
+        out[todo] = value + np.where(z < 0, minus, plus) * z
+        todo = out <= 0
+    return out
 
 
 def _rounded(median, minus, plus):
@@ -80,7 +112,8 @@ def _rounded(median, minus, plus):
 
 
 class TransitFit:
-    """A transit fit for one light curve.
+    """A transit fit for one light curve, or for several light curves of
+    the same star.
 
     Typical use::
 
@@ -90,9 +123,15 @@ class TransitFit:
         fit.check()
         fit.run()
         fit.summary()
+
+    Several light curves (``TransitFit.from_csvs``, or the ``sector``
+    argument) share the transit and the limb darkening, because those belong
+    to the planet and the star. Each light curve gets its own ``offset`` and
+    ``error_scale``, because those belong to the observation: they are named
+    ``offset_<name>`` and ``error_scale_<name>``.
     """
 
-    def __init__(self, time, flux, flux_err):
+    def __init__(self, time, flux, flux_err, sector=None):
         time = np.asarray(getattr(time, "value", time), dtype=float)
         flux = np.asarray(getattr(flux, "value", flux), dtype=float)
         flux_err = np.asarray(getattr(flux_err, "value", flux_err), dtype=float)
@@ -107,9 +146,52 @@ class TransitFit:
         self.flux_err = flux_err[good][order]
         self.n_dropped = int(time.size - good.sum())
 
+        # Which light curve each point belongs to. One light curve is the
+        # usual case, and then the parameter names are exactly NAMES.
+        if sector is None:
+            self.sector_names = [None]
+            self.sector_index = np.zeros(self.time.size, dtype=int)
+        else:
+            sector = np.asarray(sector).astype(str)
+            if sector.shape != time.shape:
+                raise ValueError("sector must give one name per data point.")
+            sector = sector[good][order]
+            names = list(dict.fromkeys(sector))          # in time order
+            if len(names) == 1:
+                self.sector_names = [None]
+                self.sector_index = np.zeros(self.time.size, dtype=int)
+            else:
+                self.sector_names = names
+                self.sector_index = np.array([names.index(x) for x in sector])
+        self.n_sectors = len(self.sector_names)
+
+        shared = [p for p in _PARAMS if p[0] not in ("offset", "error_scale")]
+        own = {p[0]: p for p in _PARAMS if p[0] in ("offset", "error_scale")}
+        params = list(shared)
+        for name in self.sector_names:
+            for key in ("offset", "error_scale"):
+                _, unit, label, text = own[key]
+                if name is None:
+                    params.append((key, unit, label, text))
+                else:
+                    params.append((f"{key}_{name}", unit, f"{label} {name}",
+                                   f"{text} ({name})"))
+        self.names = [p[0] for p in params]
+        self.units = {p[0]: p[1] for p in params}
+        self.labels = {p[0]: p[2] for p in params}
+        self.descriptions = {p[0]: p[3] for p in params}
+        self._i_offset = np.array([i for i, n in enumerate(self.names)
+                                   if n.startswith("offset")])
+        self._i_scale = np.array([i for i, n in enumerate(self.names)
+                                  if n.startswith("error_scale")])
+
         self._priors = {name: None for name in REQUIRED}
-        self._priors.update({k: tuple(v) for k, v in _DEFAULTS.items()})
+        for name in self.names[5:]:
+            key = "offset" if name.startswith("offset") else \
+                "error_scale" if name.startswith("error_scale") else name
+            self._priors[name] = tuple(_DEFAULTS[key])
         self._fit_mask = np.ones(self.time.size, dtype=bool)   # points the fit uses
+        self._fit_sector = self.sector_index
         self.chain = None        # (steps, walkers, parameters), set by run()
         self.log_prob_chain = None
         self.burn = None
@@ -127,6 +209,27 @@ class TransitFit:
             raise ValueError(f"{path} needs three columns: time, flux, flux_err.")
         return cls(data[:, 0], data[:, 1], data[:, 2])
 
+    @classmethod
+    def from_csvs(cls, paths):
+        """Read several light curves of the same star, each a file like the
+        one ``from_csv`` reads. ``paths`` is {name: path}, or a list of paths
+        (each file's name, without its extension, is then used as its name).
+        The names appear in the parameter names, as ``offset_<name>`` and
+        ``error_scale_<name>``."""
+        import os
+        if not isinstance(paths, dict):
+            paths = {os.path.splitext(os.path.basename(str(p)))[0]: p
+                     for p in paths}
+        if not paths:
+            raise ValueError("Give at least one light curve.")
+        parts, names = [], []
+        for name, path in paths.items():
+            one = cls.from_csv(path)
+            parts.append((one.time, one.flux, one.flux_err))
+            names.append(np.full(one.time.size, str(name)))
+        time, flux, flux_err = (np.concatenate(x) for x in zip(*parts))
+        return cls(time, flux, flux_err, sector=np.concatenate(names))
+
     # ---------------------------------------------------------------- priors
     def set_prior(self, name, value, lower, upper):
         """Set the starting value and the allowed range of one parameter.
@@ -141,10 +244,16 @@ class TransitFit:
         below zero gives grazing transits a lot of room, so let it go no more
         negative than your data need.
         """
-        if name not in NAMES:
+        if name in ("offset", "error_scale") and name not in self.names:
+            # several light curves: the same prior for each one's own term
+            for own in self.names:
+                if own.startswith(name + "_"):
+                    self.set_prior(own, value, lower, upper)
+            return self
+        if name not in self.names:
             raise KeyError(f"'{name}' is not a parameter. Choose from: "
-                           + ", ".join(NAMES))
-        self._priors[name] = tuple(_as_number(name, x)
+                           + ", ".join(self.names))
+        self._priors[name] = tuple(_as_number(name, x, self.units[name])
                                    for x in (value, lower, upper))
         return self
 
@@ -169,7 +278,8 @@ class TransitFit:
             raise ValueError(f"{path} needs the columns name, value, lower, "
                              f"upper.")
         table = {row["name"]: [row[f] for f in fields] for row in rows}
-        unknown = [name for name in table if name not in NAMES]
+        unknown = [name for name in table if name not in self.names
+                   and name not in ("offset", "error_scale")]
         if unknown:
             raise ValueError(f"{path} has rows that are not parameters: "
                              + ", ".join(unknown))
@@ -216,12 +326,12 @@ class TransitFit:
                     and prior[1] < 0.0)
 
     def _prior_arrays(self):
-        missing = [n for n in NAMES if self._priors[n] is None
+        missing = [n for n in self.names if self._priors[n] is None
                    or any(x is None for x in self._priors[n])]
         if missing:
             raise ValueError("Set a prior for: " + ", ".join(missing)
                              + "  (use fit.set_prior)")
-        table = np.array([self._priors[n] for n in NAMES], dtype=float)
+        table = np.array([self._priors[n] for n in self.names], dtype=float)
         return table[:, 0], table[:, 1], table[:, 2]
 
     # ----------------------------------------------------------------- model
@@ -235,15 +345,37 @@ class TransitFit:
             return None
         return k, b, a_rs, inc
 
-    def model_flux(self, theta, time=None):
-        """The model light curve for a parameter vector (in NAMES order)."""
+    def _sector_of(self, time):
+        """Which light curve each time belongs to: that of the nearest
+        data point."""
+        if self.n_sectors == 1:
+            return np.zeros(np.shape(time), dtype=int)
+        time = np.asarray(time, dtype=float)
+        right = np.clip(np.searchsorted(self.time, time), 1, self.time.size - 1)
+        nearer_left = time - self.time[right - 1] < self.time[right] - time
+        return self.sector_index[np.where(nearer_left, right - 1, right)]
+
+    def transit_only(self, theta, time=None):
+        """The model transit with no offset: flux 1 outside the transits."""
         physical = self._physical(theta)
         if physical is None:
             raise ValueError("These values do not describe a real transit.")
         k, _, a_rs, inc = physical
         time = self.time if time is None else np.asarray(time, dtype=float)
         return transit_flux(time, theta[0], theta[1], k, a_rs, inc,
-                            theta[5], theta[6]) + theta[7]
+                            theta[5], theta[6])
+
+    def offsets(self, theta, time=None):
+        """The flux offset that applies at each time (each light curve has
+        its own)."""
+        theta = np.asarray(theta, dtype=float)
+        sector = self.sector_index if time is None else self._sector_of(time)
+        return theta[self._i_offset][sector]
+
+    def model_flux(self, theta, time=None):
+        """The model light curve for a parameter vector (in the order of
+        ``fit.names``), each light curve's own offset included."""
+        return self.transit_only(theta, time) + self.offsets(theta, time)
 
     def log_prior(self, theta, lower, upper):
         if np.any(theta < lower) or np.any(theta > upper):
@@ -259,9 +391,10 @@ class TransitFit:
     def log_probability(self, theta, lower, upper):
         if not np.isfinite(self.log_prior(theta, lower, upper)):
             return -np.inf
-        use = self._fit_mask
-        sigma = theta[8] * self.flux_err[use]
-        resid = self.flux[use] - self.model_flux(theta, self.time[use])
+        use, sector = self._fit_mask, self._fit_sector
+        sigma = theta[self._i_scale][sector] * self.flux_err[use]
+        resid = self.flux[use] - self.transit_only(theta, self.time[use]) \
+            - theta[self._i_offset][sector]
         return -0.5 * np.sum((resid / sigma) ** 2
                              + np.log(2.0 * np.pi * sigma ** 2))
 
@@ -316,7 +449,7 @@ class TransitFit:
         """
         problems, warnings, notes = [], [], []
         pri = self._priors
-        for name in NAMES:
+        for name in self.names:
             if pri[name] is None:
                 problems.append(f"{name}: no prior set yet. Use "
                                 f"fit.set_prior(\"{name}\", value, lower, upper).")
@@ -411,14 +544,15 @@ class TransitFit:
                         f"lasting {span:.1f} d: it may hold fewer than two "
                         f"transits, and one transit cannot measure a period.")
                 for name, precision in (measured_to or {}).items():
-                    if name not in NAMES:
+                    if name not in self.names:
                         raise KeyError(f"'{name}' is not a parameter. Choose "
-                                       "from: " + ", ".join(NAMES))
-                    precision = abs(_as_number(name, precision))
-                    i = NAMES.index(name)
+                                       "from: " + ", ".join(self.names))
+                    precision = abs(_as_number(name, precision,
+                                               self.units[name]))
+                    i = self.names.index(name)
                     half = 0.5 * (upper[i] - lower[i])
                     if half < precision:
-                        unit = UNITS[name].to_string()
+                        unit = self.units[name].to_string()
                         unit = f" {unit}" if unit else ""
                         warnings.append(
                             f"{name}: your prior is {half:.3g}{unit} wide "
@@ -509,7 +643,7 @@ class TransitFit:
                     "Run fit.check() and look at the starting values.")
         return positions
 
-    def run(self, steps=4000, burn=None, walkers=40, warmup=500, seed=None,
+    def run(self, steps=4000, burn=None, walkers=None, warmup=500, seed=None,
             progress=True, near_transit=True):
         """Run the MCMC.
 
@@ -521,6 +655,9 @@ class TransitFit:
         With ``near_transit`` (the default) only the data within a few hours
         of each transit are fitted, so the out-of-transit level is measured
         next to the transits rather than averaged over the whole light curve.
+
+        ``walkers`` defaults to 40, or to two more than twice the number of
+        parameters when several light curves make that larger.
         """
         import emcee
 
@@ -529,6 +666,8 @@ class TransitFit:
             raise ValueError("Fix the problems above, then run again.")
         start, lower, upper = self._prior_arrays()
         ndim = start.size
+        if walkers is None:
+            walkers = max(40, 2 * (ndim + 1))
         if near_transit:
             self._fit_mask, half = self._near_transit_mask(start, lower, upper)
             if progress:
@@ -536,6 +675,7 @@ class TransitFit:
                       f"{half:.1f} h of a transit (of {self.time.size}).")
         else:
             self._fit_mask = np.ones(self.time.size, dtype=bool)
+        self._fit_sector = self.sector_index[self._fit_mask]
         rng = np.random.default_rng(seed)
         sampler = emcee.EnsembleSampler(walkers, ndim, self.log_probability,
                                         args=(lower, upper))
@@ -615,7 +755,8 @@ class TransitFit:
         """Kept samples as {name: astropy Quantity array}: the posterior of
         each parameter, ready for your own calculations."""
         flat = self.flat_chain
-        return {name: flat[:, i] * UNITS[name] for i, name in enumerate(NAMES)}
+        return {name: flat[:, i] * self.units[name]
+                for i, name in enumerate(self.names)}
 
     @property
     def median(self):
@@ -635,7 +776,7 @@ class TransitFit:
         flat = self.flat_chain
         _, lower, upper = self._prior_arrays()
         rows = []
-        for i, name in enumerate(NAMES):
+        for i, name in enumerate(self.names):
             lo, med, hi = np.percentile(flat[:, i], [15.87, 50.0, 84.13])
             margin = 0.02 * (upper[i] - lower[i])
             edge = ""
@@ -643,8 +784,8 @@ class TransitFit:
                 edge = "against lower bound"
             elif upper[i] - hi < margin:
                 edge = "against upper bound"
-            unit = UNITS[name].to_string() or "-"
-            meaning = DESCRIPTIONS[name]
+            unit = self.units[name].to_string() or "-"
+            meaning = self.descriptions[name]
             if name == "t_23" and self.grazing:
                 meaning += " (negative: a grazing transit)"
             rows.append([name, *_rounded(med, med - lo, hi - med), unit, edge,
@@ -652,25 +793,55 @@ class TransitFit:
         return self._table(rows, ["parameter", "median", "minus", "plus",
                                   "unit", "prior edge", "meaning"])
 
-    def derived(self):
+    def derived(self, r_star=None, t_eff=None, seed=0):
         """Posterior of the physical parameters, from the exact geometry:
-        {name: astropy Quantity array} for k, b, a_rs and inc."""
+        {name: astropy Quantity array} for k, b, a_rs and inc.
+
+        Those four need nothing but the light curve. Give the star's radius
+        ``r_star`` (in solar radii) and the planet's radius ``Rp`` and orbital
+        distance ``a`` are added; give its effective temperature ``t_eff``
+        (in kelvin) as well and so is the equilibrium temperature ``T_eq``.
+        Each is a single value, (value, uncertainty) or (value, minus, plus);
+        astropy Quantities work too. With an uncertainty, every sample gets
+        its own randomly drawn star, so the star's uncertainty is carried
+        into the results.
+
+        ``T_eq`` assumes the planet reflects nothing (zero albedo) and
+        spreads its heat evenly over its whole surface:
+        T_eq = T_eff * sqrt(R* / (2 a)).
+        """
         flat = self.flat_chain
         k, b, a_rs, inc = observables_to_physical(
             flat[:, 2], flat[:, 3] / _HOURS, flat[:, 4] / _HOURS, flat[:, 1],
             grazing=self.grazing)
         none = u.dimensionless_unscaled
-        return {"k": k * none, "b": b * none, "a_rs": a_rs * none,
-                "inc": inc * u.deg}
+        out = {"k": k * none, "b": b * none, "a_rs": a_rs * none,
+               "inc": inc * u.deg}
+        if t_eff is not None and r_star is None:
+            raise ValueError("T_eq needs the star's radius as well: give "
+                             "r_star.")
+        if r_star is not None:
+            rng = np.random.default_rng(seed)
+            radius = _draw(r_star, k.size, rng, u.R_sun, "r_star") * u.R_sun
+            out["Rp"] = (k * radius).to(u.R_earth)
+            out["a"] = (a_rs * radius).to(u.AU)
+            if t_eff is not None:
+                temperature = _draw(t_eff, k.size, rng, u.K, "t_eff") * u.K
+                out["T_eq"] = temperature * np.sqrt(1.0 / (2.0 * a_rs))
+        return out
 
-    def derived_summary(self):
-        """Median and 68% interval of the derived physical parameters."""
+    def derived_summary(self, r_star=None, t_eff=None, seed=0):
+        """Median and 68% interval of the derived physical parameters (see
+        ``derived`` for ``r_star`` and ``t_eff``)."""
         meaning = {"k": "radius ratio Rp/R*", "b": "impact parameter",
                    "a_rs": "scaled semi-major axis a/R*",
-                   "inc": "orbital inclination"}
+                   "inc": "orbital inclination",
+                   "Rp": "planet radius", "a": "orbital distance",
+                   "T_eq": "equilibrium temperature (zero albedo, heat "
+                           "spread evenly)"}
         rows = []
-        for name, values in self.derived().items():
-            lo, med, hi = np.percentile(values.value, [15.87, 50.0, 84.13])
+        for name, values in self.derived(r_star, t_eff, seed).items():
+            lo, med, hi = np.nanpercentile(values.value, [15.87, 50.0, 84.13])
             rows.append([name, *_rounded(med, med - lo, hi - med),
                          values.unit.to_string() or "-", meaning[name]])
         return self._table(rows, ["parameter", "median", "minus", "plus",
@@ -702,7 +873,8 @@ class TransitFit:
     def plot_data(self, start=None, end=None):
         """Your light curve as observed, with no model: the plot to read your
         starting values from. ``start`` and ``end`` zoom in, in the numbers
-        on the time axis."""
+        on the time axis. Several light curves are drawn one above the
+        other."""
         from . import plots
         return plots.plot_data(self, start=start, end=end)
 

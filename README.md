@@ -42,6 +42,33 @@ and rejects proposals.
 - `tools/install_to_course.py` copies the package into a folder on a Google
   Drive for desktop mount in a way Drive reliably uploads, for use from Colab.
 
+## Several light curves of one star
+
+```python
+fit = TransitFit.from_csvs({"S25": "TESS_S25.csv", "S26": "TESS_S26.csv"})
+```
+
+The transit and the limb darkening are shared, because they belong to the
+planet and the star. Each light curve gets its own offset and error scale
+(`offset_S25`, `error_scale_S25`, ...), because those belong to the
+observation. `fit.set_prior("offset", ...)` sets every light curve's at once.
+The plots draw one panel per light curve, or fold them together with each
+one's own offset taken off.
+
+## Physical values
+
+`fit.derived()` gives the radius ratio, impact parameter, a/R* and inclination
+from the exact geometry. Give the star and it adds the planet's radius, its
+orbital distance and its equilibrium temperature:
+
+```python
+fit.derived_summary(r_star=(0.72, 0.07), t_eff=(4175, 120))   # R_sun, K
+```
+
+Each sample is paired with its own randomly drawn star, so the star's
+uncertainty is carried through. The equilibrium temperature assumes zero
+albedo and heat spread evenly over the planet: `T_eq = T_eff * sqrt(R*/(2a))`.
+
 ## Grazing transits
 
 A transit normally needs `t_23` above zero. Give `t_23` a negative lower

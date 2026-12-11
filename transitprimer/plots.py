@@ -5,7 +5,7 @@ import matplotlib.pyplot as plt
 from matplotlib.ticker import (ScalarFormatter, MaxNLocator,
                                AutoMinorLocator)
 
-from .fit import NAMES, LABELS, UNITS, _rounded
+from .fit import _rounded
 
 _HOURS = 24.0
 _PPM = 1e6
@@ -54,19 +54,42 @@ def _display(fit):
     chain = fit.chain.copy()
     reference = int(np.floor(np.median(chain[:, :, 0])))
     chain[:, :, 0] -= reference
-    chain[:, :, NAMES.index("offset")] *= _PPM
+    chain[:, :, fit._i_offset] *= _PPM
     labels = []
-    for name in NAMES:
-        unit = UNITS[name].to_string()
+    for name in fit.names:
+        unit = fit.units[name].to_string()
         if name == "t0":
             labels.append(rf"$t_0$ [BJD $-$ {reference}]")
-        elif name == "offset":
-            labels.append("offset [ppm]")
+        elif name.startswith("offset"):
+            labels.append(f"{fit.labels[name]} [ppm]")
         elif unit:
-            labels.append(f"{LABELS[name]} [{unit}]")
+            labels.append(f"{fit.labels[name]} [{unit}]")
         else:
-            labels.append(LABELS[name])
+            labels.append(fit.labels[name])
     return chain, labels
+
+
+def _sectors(fit):
+    """(name, mask) for each light curve in the fit."""
+    return [(name, fit.sector_index == i)
+            for i, name in enumerate(fit.sector_names)]
+
+
+def _levelled(fit, theta):
+    """What to draw when several light curves are shown together: the data
+    with each light curve's own offset taken off, so that all of them sit at
+    the same out-of-transit level. With one light curve the data are drawn
+    as observed."""
+    if fit.n_sectors == 1 or not _valid(fit, theta):
+        return fit.flux
+    return fit.flux - fit.offsets(theta)
+
+
+def _curve(fit, row, time):
+    """The model to draw over _levelled data."""
+    if fit.n_sectors == 1:
+        return fit.model_flux(row, time)
+    return fit.transit_only(row, time)
 
 
 # ── the data on their own ────────────────────────────────────────────────
@@ -77,6 +100,8 @@ def plot_data(fit, start=None, end=None, title=None):
     the time axis (full BJD works too). The grid is there so you can read
     times and flux levels straight off the plot.
     """
+    if fit.n_sectors > 1 and start is None and end is None:
+        return _plot_data_sectors(fit, title)
     reference = int(np.floor(fit.time[0]))
 
     def on_axis(x):
@@ -124,7 +149,81 @@ def plot_data(fit, start=None, end=None, title=None):
     return fig
 
 
+def _plot_data_sectors(fit, title=None):
+    """Several light curves, one above the other, each on its own time axis
+    (the gaps between them can be years long)."""
+    sectors = _sectors(fit)
+    fig, axes = plt.subplots(len(sectors), 1, figsize=(13, 2.3 * len(sectors)),
+                             constrained_layout=True, squeeze=False)
+    lo, hi = np.percentile(fit.flux, [0.2, 99.8])
+    pad = 0.15 * (hi - lo)
+    for ax, (name, mask) in zip(axes[:, 0], sectors):
+        reference = int(np.floor(fit.time[mask][0]))
+        ax.plot(fit.time[mask] - reference, fit.flux[mask], ".", color=DATA,
+                ms=2, rasterized=True)
+        ax.set_ylim(lo - pad, hi + pad)
+        ax.set_xlim(fit.time[mask][0] - reference, fit.time[mask][-1] - reference)
+        formatter = ScalarFormatter(useOffset=False)
+        formatter.set_scientific(False)
+        ax.yaxis.set_major_formatter(formatter)
+        ax.grid(which="major", color="0.6", lw=0.6, alpha=0.6)
+        ax.set_xlabel(f"Time [BJD $-$ {reference}]", fontsize=9)
+        ax.text(0.01, 0.06, name, transform=ax.transAxes, fontsize=10,
+                bbox=dict(fc="white", ec="0.6", boxstyle="round"))
+    fig.supylabel("Normalised flux", fontsize=10)
+    fig.suptitle((title + "\n" if title else "")
+                 + "your data as observed, with no model", fontsize=10)
+    plt.show()
+    return fig
+
+
 # ── the whole light curve ────────────────────────────────────────────────
+def _plot_lightcurve_sectors(fit, theta, draws=0, title=None):
+    """plot_lightcurve for several light curves: one panel each."""
+    t0, period = theta[0], theta[1]
+    sectors = _sectors(fit)
+    fig, axes = plt.subplots(len(sectors), 1, figsize=(13, 2.5 * len(sectors)),
+                             constrained_layout=True, squeeze=False)
+    valid = _valid(fit, theta)
+    lo, hi = np.percentile(fit.flux, [0.2, 99.8])
+    pad = 0.25 * (hi - lo)
+    top = hi + pad
+    for ax, (name, mask) in zip(axes[:, 0], sectors):
+        time = fit.time[mask]
+        reference = int(np.floor(time[0]))
+        ax.plot(time - reference, fit.flux[mask], ".", color=DATA, ms=2,
+                rasterized=True)
+        grid = np.linspace(time[0], time[-1],
+                           max(2000, int((time[-1] - time[0]) * 720)))
+        if valid:
+            for row in _draws(fit, draws):
+                ax.plot(grid - reference, fit.model_flux(row, grid),
+                        color=MODEL, alpha=0.12, lw=1)
+            ax.plot(grid - reference, fit.model_flux(theta, grid), color=MODEL,
+                    lw=1.5)
+        first = int(np.ceil((time[0] - t0) / period))
+        last = int(np.floor((time[-1] - t0) / period))
+        for n in range(first, last + 1):
+            when = t0 + n * period - reference
+            ax.plot([when], [top], marker="v", color=MODEL, ms=6, clip_on=False)
+            ax.annotate(f"{n:+d}" if n else "0", (when, top), xytext=(0, 6),
+                        textcoords="offset points", ha="center", fontsize=8,
+                        color=MODEL, annotation_clip=False)
+        ax.set_ylim(lo - pad, top)
+        ax.set_xlim(time[0] - reference, time[-1] - reference)
+        ax.set_xlabel(f"Time [BJD $-$ {reference}]", fontsize=9)
+        ax.text(0.01, 0.06, name, transform=ax.transAxes, fontsize=10,
+                bbox=dict(fc="white", ec="0.6", boxstyle="round"))
+    if not valid:
+        _cannot_draw(axes[0, 0], fit, theta)
+    fig.supylabel("Normalised flux", fontsize=10)
+    fig.suptitle((title + "\n" if title else "")
+                 + "red ticks: where the model predicts each transit, "
+                   "numbered from the one at t0", fontsize=10)
+    plt.show()
+    return fig
+
+
 def plot_lightcurve(fit, theta, draws=0, title=None):
     """The whole light curve in time order, with the model over it.
 
@@ -134,6 +233,8 @@ def plot_lightcurve(fit, theta, draws=0, title=None):
     dips where the data dip, all the way along.
     """
     theta = np.asarray(theta, dtype=float)
+    if fit.n_sectors > 1:
+        return _plot_lightcurve_sectors(fit, theta, draws, title)
     t0, period = theta[0], theta[1]
     reference = int(np.floor(fit.time[0]))
     fig, ax = plt.subplots(figsize=(13, 4.2), constrained_layout=True)
@@ -186,21 +287,22 @@ def plot_folded(fit, theta, draws=0, title=None, window=None, n_bins=40):
     phase = (((fit.time - t0 + 0.5 * period) % period) - 0.5 * period) * _HOURS
     near = np.abs(phase) < half
     valid = _valid(fit, theta)
+    flux = _levelled(fit, theta)
 
     fig, (top, bottom) = plt.subplots(
         2, 1, figsize=(9, 6.5), sharex=True, constrained_layout=True,
         gridspec_kw={"height_ratios": [3, 1]})
-    top.plot(phase[near], fit.flux[near], ".", color=DATA, ms=2,
+    top.plot(phase[near], flux[near], ".", color=DATA, ms=2,
              label="data", rasterized=True)
     edges = np.linspace(-half, half, n_bins + 1)
-    bx, by, be = _binned(phase[near], fit.flux[near], edges)
+    bx, by, be = _binned(phase[near], flux[near], edges)
     top.errorbar(bx, by, be, fmt="o", color=BINNED, ms=4, label="binned data")
     grid = np.linspace(-half, half, 600)
     if valid:
         for row in _draws(fit, draws):
-            top.plot(grid, fit.model_flux(row, row[0] + grid / _HOURS),
+            top.plot(grid, _curve(fit, row, row[0] + grid / _HOURS),
                      color=MODEL, alpha=0.12, lw=1)
-        top.plot(grid, fit.model_flux(theta, t0 + grid / _HOURS), color=MODEL,
+        top.plot(grid, _curve(fit, theta, t0 + grid / _HOURS), color=MODEL,
                  lw=2, label="model")
         resid = fit.flux - fit.model_flux(theta)
     else:
@@ -209,7 +311,9 @@ def plot_folded(fit, theta, draws=0, title=None, window=None, n_bins=40):
     top.set_ylabel("Normalised flux")
     top.legend(loc="lower right", frameon=False)
     top.set_title((title + ": " if title else "")
-                  + "every transit folded on top of the others")
+                  + "every transit folded on top of the others"
+                  + ("\n(each light curve's own offset taken off)"
+                     if fit.n_sectors > 1 else ""))
 
     bottom.plot(phase[near], resid[near], ".", color=DATA, ms=2, rasterized=True)
     rx, ry, re = _binned(phase[near], resid[near], edges)
@@ -241,6 +345,10 @@ def plot_per_transit(fit, theta, draws=0, title=None, window=None,
     numbers = [n for n in np.unique(orbits)
                if np.sum((orbits == n)
                          & (np.abs(fit.time - t0 - n * period) < half)) >= 10]
+    if fit.n_sectors > 1 and len(numbers) > max_transits:
+        # a spread of transits from the first light curve to the last
+        pick = np.unique(np.linspace(0, len(numbers) - 1, max_transits).astype(int))
+        numbers = [numbers[i] for i in pick]
     numbers = numbers[:max_transits]
     if not numbers:
         print("No data found near any transit these values predict.")
@@ -254,16 +362,17 @@ def plot_per_transit(fit, theta, draws=0, title=None, window=None,
     for ax in axes.flat[len(numbers):]:
         ax.set_visible(False)
     grid = np.linspace(-half, half, 300)
+    flux = _levelled(fit, theta)
     for ax, n in zip(axes.flat, numbers):
         centre = t0 + n * period
         near = np.abs(fit.time - centre) < half
-        ax.plot((fit.time[near] - centre) * _HOURS, fit.flux[near], ".",
+        ax.plot((fit.time[near] - centre) * _HOURS, flux[near], ".",
                 color=DATA, ms=3, rasterized=True)
         if valid:
             for row in _draws(fit, draws):
-                ax.plot(grid * _HOURS, fit.model_flux(row, centre + grid),
+                ax.plot(grid * _HOURS, _curve(fit, row, centre + grid),
                         color=MODEL, alpha=0.12, lw=1)
-            ax.plot(grid * _HOURS, fit.model_flux(theta, centre + grid),
+            ax.plot(grid * _HOURS, _curve(fit, theta, centre + grid),
                     color=MODEL, lw=1.5)
         ax.axvline(0.0, color=MODEL, lw=0.8, ls=":")
         ax.set_title(f"transit {n:+d}" if n else "transit 0", fontsize=9)
@@ -309,7 +418,9 @@ def plot_chains(fit):
 
 def plot_corner(fit, parameters=None):
     """Every pair of parameters plotted against each other, from the kept
-    samples. ``parameters`` picks a subset by name."""
+    samples. ``parameters`` picks a subset by name. With several light curves
+    the default is the seven parameters they share; ask for the others by
+    name."""
     try:
         import corner
     except ImportError:
@@ -317,8 +428,9 @@ def plot_corner(fit, parameters=None):
                           "run  !pip install corner") from None
     chain, labels = _display(fit)
     flat = chain[fit.burn:].reshape(-1, chain.shape[-1])
-    keep = list(range(len(NAMES))) if parameters is None else \
-        [NAMES.index(name) for name in parameters]
+    if parameters is None:
+        parameters = fit.names if fit.n_sectors == 1 else fit.names[:7]
+    keep = [fit.names.index(name) for name in parameters]
     flat = flat[:, keep]
     labels = [labels[i] for i in keep]
     n = len(keep)
