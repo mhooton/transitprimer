@@ -1,17 +1,19 @@
 """transitprimer: transit light-curve fitting for people doing it for the
 first time."""
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 from .model import orbit_separation, quadratic_ld_flux, transit_flux
 from .observables import (observables_to_physical, physical_to_observables,
-                          max_flat_duration)
+                          max_flat_duration, b_from_t23, t23_from_b,
+                          orbit_from_b)
 from .examples import simulated_transit, SIMULATED_TRUTH
 
 __all__ = ["orbit_separation", "quadratic_ld_flux", "transit_flux",
            "observables_to_physical", "physical_to_observables",
-           "max_flat_duration", "TransitFit", "mcmc_walkthrough",
-           "simulated_transit", "SIMULATED_TRUTH"]
+           "max_flat_duration", "b_from_t23", "t23_from_b", "orbit_from_b",
+           "TransitFit", "mcmc_walkthrough", "simulated_transit",
+           "SIMULATED_TRUTH"]
 
 
 def __getattr__(name):

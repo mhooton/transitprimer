@@ -1,10 +1,21 @@
 """TransitFit: fit a transit light curve by MCMC.
 
-The fit samples the quantities you can read off a light curve (depth, total
-duration, flat-bottom duration, period and mid-transit time) together with two
-limb-darkening coefficients and two terms that describe the data rather than
-the planet (a flux offset and a scaling of the error bars). Every parameter is
-sampled; nothing is solved for behind the scenes.
+You describe the transit in the quantities you can read off a light curve
+(depth, total duration, flat-bottom duration, period and mid-transit time),
+together with two limb-darkening coefficients and two terms that describe the
+data rather than the planet (a flux offset and a scaling of the error bars).
+Your starting values and limits are given in those quantities, and the
+results come back in them.
+
+One thing happens behind the scenes. The walkers do not step in the
+flat-bottom duration t_23 but in the impact parameter b, which describes the
+same thing: how far from the star's centre the planet crosses. They are
+equivalent descriptions, but a prior that is flat in one is not flat in the
+other, and a flat prior on t_23 quietly prefers transits near the star's
+edge (high b) whenever the data cannot tell. A flat prior on b says that
+every tilt of the orbit is equally likely, which is how orbits are tilted in
+nature. Your limits on t_23 still apply exactly: a step whose t_23 falls
+outside them is rejected.
 """
 
 import csv
@@ -13,7 +24,8 @@ import numpy as np
 import astropy.units as u
 
 from .model import transit_flux
-from .observables import observables_to_physical, max_flat_duration
+from .observables import (observables_to_physical, max_flat_duration,
+                          b_from_t23, t23_from_b, orbit_from_b)
 
 __all__ = ["TransitFit"]
 
@@ -46,6 +58,10 @@ _DEFAULTS = {
     "error_scale": (1.0, 0.2, 5.0),
 }
 _HOURS = 24.0
+# Where t_23 sits in the parameter vector. The walkers hold b in this place.
+_B = 4
+_B_PARAM = ("b", u.dimensionless_unscaled, r"$b$",
+            "impact parameter (what the walkers step in, in place of t_23)")
 # What a priors table shows in the cells left for you to fill in.
 PLACEHOLDERS = ("<VALUE>", "<LOWER>", "<UPPER>")
 
@@ -177,9 +193,12 @@ class TransitFit:
                     params.append((f"{key}_{name}", unit, f"{label} {name}",
                                    f"{text} ({name})"))
         self.names = [p[0] for p in params]
-        self.units = {p[0]: p[1] for p in params}
-        self.labels = {p[0]: p[2] for p in params}
-        self.descriptions = {p[0]: p[3] for p in params}
+        # what the walkers step in: the same, with b in place of t_23
+        self.sampled_names = list(self.names)
+        self.sampled_names[_B] = _B_PARAM[0]
+        self.units = {p[0]: p[1] for p in params + [_B_PARAM]}
+        self.labels = {p[0]: p[2] for p in params + [_B_PARAM]}
+        self.descriptions = {p[0]: p[3] for p in params + [_B_PARAM]}
         self._i_offset = np.array([i for i, n in enumerate(self.names)
                                    if n.startswith("offset")])
         self._i_scale = np.array([i for i, n in enumerate(self.names)
@@ -193,6 +212,7 @@ class TransitFit:
         self._fit_mask = np.ones(self.time.size, dtype=bool)   # points the fit uses
         self._fit_sector = self.sector_index
         self.chain = None        # (steps, walkers, parameters), set by run()
+        self.sampled_chain = None    # the same steps, with b in place of t_23
         self.log_prob_chain = None
         self.burn = None
 
@@ -237,12 +257,15 @@ class TransitFit:
         Durations (t_14, t_23) are in hours, t0 and P in days, unless you pass
         astropy Quantities, which are converted for you.
 
+        Your limits on ``t_23`` are kept exactly, but between them the fit
+        treats every impact parameter b as equally likely, not every value of
+        ``t_23`` (see the top of this module for why).
+
         A transit normally needs ``t_23`` above zero. Give ``t_23`` a negative
         lower bound and the fit also explores grazing transits, where the
         planet never moves fully onto the star: those are the negative values
-        (see ``transitprimer.observables``). A uniform prior that reaches far
-        below zero gives grazing transits a lot of room, so let it go no more
-        negative than your data need.
+        (see ``transitprimer.observables``). The further below zero the bound,
+        the slighter the grazes it allows.
         """
         if name in ("offset", "error_scale") and name not in self.names:
             # several light curves: the same prior for each one's own term
@@ -378,6 +401,11 @@ class TransitFit:
         return self.transit_only(theta, time) + self.offsets(theta, time)
 
     def log_prior(self, theta, lower, upper):
+        """0 if your priors allow this parameter vector, -inf if not.
+
+        This is the "where" of the prior: your limits, a star that is bright
+        everywhere, and a real transit. Its "how likely" is flat in what the
+        walkers step in, b rather than t_23 (see the top of this module)."""
         if np.any(theta < lower) or np.any(theta > upper):
             return -np.inf
         u1, u2 = theta[5], theta[6]
@@ -388,15 +416,65 @@ class TransitFit:
             return -np.inf
         return 0.0
 
-    def log_probability(self, theta, lower, upper):
-        if not np.isfinite(self.log_prior(theta, lower, upper)):
-            return -np.inf
+    def _log_likelihood(self, theta, physical):
+        """How well the model with these parameters matches the data, for
+        Gaussian errors scaled by ``error_scale``."""
+        k, _, a_rs, inc = physical
         use, sector = self._fit_mask, self._fit_sector
         sigma = theta[self._i_scale][sector] * self.flux_err[use]
-        resid = self.flux[use] - self.transit_only(theta, self.time[use]) \
-            - theta[self._i_offset][sector]
+        model = transit_flux(self.time[use], theta[0], theta[1], k, a_rs, inc,
+                             theta[5], theta[6]) + theta[self._i_offset][sector]
+        resid = self.flux[use] - model
         return -0.5 * np.sum((resid / sigma) ** 2
                              + np.log(2.0 * np.pi * sigma ** 2))
+
+    def log_probability(self, theta, lower, upper):
+        """Log-likelihood of a parameter vector (with t_23) where your priors
+        allow it, -inf where they do not."""
+        if not np.isfinite(self.log_prior(theta, lower, upper)):
+            return -np.inf
+        return self._log_likelihood(theta, self._physical(theta))
+
+    # ------------------------------------------- what the walkers step in
+    def _to_sampled(self, theta):
+        """Parameter vectors with t_23 replaced by b (works on a whole
+        chain too). NaN where t_23 describes no transit."""
+        x = np.array(theta, dtype=float)
+        x[..., _B] = b_from_t23(x[..., 2], x[..., 3] / _HOURS,
+                                x[..., _B] / _HOURS, x[..., 1],
+                                grazing=self.grazing)
+        return x
+
+    def _to_observables(self, x):
+        """The reverse: b replaced by t_23, in hours."""
+        theta = np.array(x, dtype=float)
+        theta[..., _B] = t23_from_b(theta[..., 2], theta[..., 3] / _HOURS,
+                                    theta[..., _B], theta[..., 1],
+                                    grazing=self.grazing) * _HOURS
+        return theta
+
+    def _from_sampled(self, x, lower, upper):
+        """(theta, physical) for a point the walkers visit, or None if your
+        priors rule it out. theta has t_23 in place of b, so your limits on
+        t_23 are checked exactly."""
+        P, dF, t14, b = x[1], x[2], x[3] / _HOURS, x[_B]
+        k, a_rs, inc = orbit_from_b(dF, t14, b, P)
+        if not np.isfinite(a_rs):
+            return None
+        theta = np.array(x, dtype=float)
+        theta[_B] = t23_from_b(dF, t14, b, P, grazing=self.grazing) * _HOURS
+        if not np.isfinite(theta[_B]) \
+                or not np.isfinite(self.log_prior(theta, lower, upper)):
+            return None
+        return theta, (k, b, a_rs, inc)
+
+    def _log_probability_sampled(self, x, lower, upper):
+        """What the walkers climb: the log-likelihood, with a prior that is
+        flat in b (and in every other parameter) inside your limits."""
+        point = self._from_sampled(x, lower, upper)
+        if point is None:
+            return -np.inf
+        return self._log_likelihood(*point)
 
     # ---------------------------------------------------------------- checks
     def _dip_report(self, start, shift=0.0):
@@ -628,13 +706,13 @@ class TransitFit:
         return np.abs(phase) < half, half * _HOURS
 
     def _ball(self, rng, centre, scale, lower, upper, walkers):
-        """Walker starting positions scattered around ``centre``, every one of
-        them allowed by the priors."""
+        """Walker starting positions scattered around ``centre`` (with b in
+        place of t_23), every one of them allowed by the priors."""
         positions = np.empty((walkers, centre.size))
         for i in range(walkers):
             for _ in range(2000):
                 trial = centre + scale * rng.standard_normal(centre.size)
-                if np.isfinite(self.log_prior(trial, lower, upper)):
+                if self._from_sampled(trial, lower, upper) is not None:
                     positions[i] = trial
                     break
             else:
@@ -677,12 +755,17 @@ class TransitFit:
             self._fit_mask = np.ones(self.time.size, dtype=bool)
         self._fit_sector = self.sector_index[self._fit_mask]
         rng = np.random.default_rng(seed)
-        sampler = emcee.EnsembleSampler(walkers, ndim, self.log_probability,
+        # The walkers step in b where your priors say t_23 (see the top of
+        # this module); your limits on t_23 are checked at every step.
+        sampler = emcee.EnsembleSampler(walkers, ndim,
+                                        self._log_probability_sampled,
                                         args=(lower, upper))
         if seed is not None:
             sampler._random.seed(seed)
 
         width = upper - lower
+        width[_B] = 1.0 + np.sqrt(upper[2])           # b runs from 0 to 1 + k
+        start = self._to_sampled(start)
         positions = self._ball(rng, start, 0.01 * width, lower, upper, walkers)
         if warmup:
             if progress:
@@ -703,7 +786,8 @@ class TransitFit:
         if progress:
             print(f"Sampling: {steps} steps with {walkers} walkers")
         sampler.run_mcmc(positions, steps, progress=progress)
-        self.chain = sampler.get_chain()
+        self.sampled_chain = sampler.get_chain()
+        self.chain = self._to_observables(self.sampled_chain)
         self.log_prob_chain = sampler.get_log_prob()
         self.burn = steps // 3 if burn is None else int(burn)
         self.acceptance = float(np.mean(sampler.acceptance_fraction))
@@ -713,7 +797,8 @@ class TransitFit:
         per_walker = self.log_prob_chain[self.burn:].mean(axis=0)
         self.walker_spread = float(per_walker.max() - per_walker.min())
         try:
-            tau = emcee.autocorr.integrated_time(self.chain[self.burn:], tol=0)
+            tau = emcee.autocorr.integrated_time(self.sampled_chain[self.burn:],
+                                                 tol=0)
             self.autocorr_steps = float(np.nanmax(tau))
         except Exception:
             self.autocorr_steps = float("nan")
@@ -746,9 +831,18 @@ class TransitFit:
 
     @property
     def flat_chain(self):
-        """Kept samples as a plain array, shape (samples, parameters)."""
+        """Kept samples as a plain array, shape (samples, parameters), in the
+        order of ``fit.names`` (with t_23)."""
         self._need_run()
         return self.chain[self.burn:].reshape(-1, self.chain.shape[-1])
+
+    @property
+    def flat_sampled_chain(self):
+        """The same samples as the walkers hold them, in the order of
+        ``fit.sampled_names`` (with b in place of t_23)."""
+        self._need_run()
+        return self.sampled_chain[self.burn:].reshape(
+            -1, self.sampled_chain.shape[-1])
 
     @property
     def samples(self):
@@ -810,10 +904,10 @@ class TransitFit:
         spreads its heat evenly over its whole surface:
         T_eq = T_eff * sqrt(R* / (2 a)).
         """
-        flat = self.flat_chain
-        k, b, a_rs, inc = observables_to_physical(
-            flat[:, 2], flat[:, 3] / _HOURS, flat[:, 4] / _HOURS, flat[:, 1],
-            grazing=self.grazing)
+        flat = self.flat_sampled_chain                  # b is sampled directly
+        b = flat[:, _B]
+        k, a_rs, inc = orbit_from_b(flat[:, 2], flat[:, 3] / _HOURS, b,
+                                    flat[:, 1])
         none = u.dimensionless_unscaled
         out = {"k": k * none, "b": b * none, "a_rs": a_rs * none,
                "inc": inc * u.deg}
@@ -889,12 +983,16 @@ class TransitFit:
         self._need_run()
         return self._views(self.median, draws, "Fitted model", view)
 
-    def plot_chains(self, **kwargs):
+    def plot_chains(self, sampled=False):
+        """Every walker's path through each parameter. With ``sampled=True``
+        the panels show what the walkers step in, b in place of t_23."""
         from . import plots
         self._need_run()
-        return plots.plot_chains(self, **kwargs)
+        return plots.plot_chains(self, sampled=sampled)
 
-    def plot_corner(self, **kwargs):
+    def plot_corner(self, parameters=None, sampled=False):
+        """Every pair of parameters against each other. ``parameters`` picks
+        some by name; with ``sampled=True`` b replaces t_23."""
         from . import plots
         self._need_run()
-        return plots.plot_corner(self, **kwargs)
+        return plots.plot_corner(self, parameters=parameters, sampled=sampled)

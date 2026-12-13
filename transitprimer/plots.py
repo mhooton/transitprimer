@@ -48,15 +48,17 @@ def _binned(x, y, edges):
     return np.array(centres), np.array(means), np.array(errors)
 
 
-def _display(fit):
-    """Chain values, labels and a t0 reference in units that read well on an
-    axis: t0 as BJD minus a whole number, the offset in parts per million."""
-    chain = fit.chain.copy()
+def _display(fit, sampled=False):
+    """Chain values, parameter names and labels in units that read well on an
+    axis: t0 as BJD minus a whole number, the offset in parts per million.
+    With ``sampled`` the chain is the one the walkers hold, b for t_23."""
+    chain = (fit.sampled_chain if sampled else fit.chain).copy()
+    names = fit.sampled_names if sampled else fit.names
     reference = int(np.floor(np.median(chain[:, :, 0])))
     chain[:, :, 0] -= reference
     chain[:, :, fit._i_offset] *= _PPM
     labels = []
-    for name in fit.names:
+    for name in names:
         unit = fit.units[name].to_string()
         if name == "t0":
             labels.append(rf"$t_0$ [BJD $-$ {reference}]")
@@ -66,7 +68,7 @@ def _display(fit):
             labels.append(f"{fit.labels[name]} [{unit}]")
         else:
             labels.append(fit.labels[name])
-    return chain, labels
+    return chain, names, labels
 
 
 def _sectors(fit):
@@ -392,10 +394,11 @@ def plot_per_transit(fit, theta, draws=0, title=None, window=None,
 
 
 # ── chains and corner ────────────────────────────────────────────────────
-def plot_chains(fit):
+def plot_chains(fit, sampled=False):
     """Every walker's path through each parameter. The shaded steps are the
-    burn-in, which is left out of the results."""
-    chain, labels = _display(fit)
+    burn-in, which is left out of the results. With ``sampled`` the panels
+    show what the walkers step in: b in place of t_23."""
+    chain, _, labels = _display(fit, sampled)
     steps, _, ndim = chain.shape
     fig, axes = plt.subplots(ndim, 1, figsize=(10, 1.45 * ndim), sharex=True,
                              constrained_layout=True)
@@ -416,21 +419,27 @@ def plot_chains(fit):
     return fig
 
 
-def plot_corner(fit, parameters=None):
+def plot_corner(fit, parameters=None, sampled=False):
     """Every pair of parameters plotted against each other, from the kept
     samples. ``parameters`` picks a subset by name. With several light curves
     the default is the seven parameters they share; ask for the others by
-    name."""
+    name. With ``sampled`` b takes the place of t_23."""
     try:
         import corner
     except ImportError:
         raise ImportError("plot_corner needs the 'corner' package: "
                           "run  !pip install corner") from None
-    chain, labels = _display(fit)
+    chain, names, labels = _display(fit, sampled)
     flat = chain[fit.burn:].reshape(-1, chain.shape[-1])
     if parameters is None:
-        parameters = fit.names if fit.n_sectors == 1 else fit.names[:7]
-    keep = [fit.names.index(name) for name in parameters]
+        parameters = names if fit.n_sectors == 1 else names[:7]
+    unknown = [name for name in parameters if name not in names]
+    if unknown:
+        raise ValueError(f"No parameter called {', '.join(unknown)} here. "
+                         f"Choose from: {', '.join(names)}"
+                         + ("" if sampled else
+                            " (b appears with sampled=True)"))
+    keep = [names.index(name) for name in parameters]
     flat = flat[:, keep]
     labels = [labels[i] for i in keep]
     n = len(keep)

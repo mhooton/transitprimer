@@ -2,11 +2,13 @@
 
 A teaching package for fitting exoplanet transit light curves by MCMC.
 
-The fit works in the quantities you can read straight off a light curve:
-the mid-transit time `t0`, the period `P`, the depth `delta_F`, the total
-duration `t_14` and the flat-bottom duration `t_23`. Two limb-darkening
-coefficients, a flux offset and an error-bar scaling are fitted as well.
-Every parameter is sampled; nothing is solved for behind the scenes.
+You describe the transit in the quantities you can read straight off a light
+curve: the mid-transit time `t0`, the period `P`, the depth `delta_F`, the
+total duration `t_14` and the flat-bottom duration `t_23`. Two limb-darkening
+coefficients, a flux offset and an error-bar scaling are fitted as well. Your
+starting values and limits are given in those quantities, and the results
+come back in them. Every parameter is sampled; the walkers step in the impact
+parameter `b` in place of `t_23` (see below).
 
 ```python
 import astropy.units as u
@@ -41,6 +43,33 @@ and rejects proposals.
 - `validation/` a comparison with an allesfitter fit of HD 209458 b.
 - `tools/install_to_course.py` copies the package into a folder on a Google
   Drive for desktop mount in a way Drive reliably uploads, for use from Colab.
+
+## What the walkers step in
+
+`t_23` and the impact parameter `b` describe the same thing: how far from
+the star's centre the planet crosses. But a prior that is flat in one is not
+flat in the other. Most values of `b` give a flat bottom close to its longest
+possible length, so a flat prior on `t_23` crowds its weight near the star's
+edge. For a planet one-tenth the star's radius, only about 7% of it lies below
+`b = 0.5`. When the light curve cannot pin down the ingress, as for a shallow
+transit in noisy data, that prior decides the answer: `b` comes out high,
+`a/R*` low, and the planet's distance and temperature follow.
+
+So the walkers step in `b`, with a flat prior: every tilt of the orbit equally
+likely, which is how orbits are tilted in nature. You still give your limits
+on `t_23`, and they are kept exactly: a step whose `t_23` falls outside them is
+rejected. The samples are converted back, so `fit.chain`, `fit.flat_chain`,
+`fit.samples` and `fit.summary()` all show `t_23`. To see what the walkers
+hold, use `fit.sampled_chain` (b in place of t_23), `fit.plot_chains(sampled=True)`
+or `fit.plot_corner(sampled=True)`.
+
+Why not just multiply the old prior by a correction to make it flat in `b`?
+Because the walkers then fail to find the region where a flat-in-`b` prior
+puts its weight: a narrow strip of `t_23` just below its longest value, where
+every low `b` lives.
+
+`orbit_from_b`, `t23_from_b` and `b_from_t23` in `observables.py` do the
+conversions.
 
 ## Several light curves of one star
 
@@ -82,12 +111,14 @@ fit.set_prior("t_23", value=0.3 * u.hour, lower=-2.0 * u.hour, upper=2.0 * u.hou
 A negative `t_23` is not a time you could measure. It continues the same
 formula past the point where the flat bottom shrinks to nothing: zero is the
 planet's edge just reaching the star's edge (`b = 1 - k`), and more negative
-values are shallower grazes, up to `b = 1 + k`. Two cautions. The shape of a
-grazing transit barely separates the planet's size from its path across the
-star, so expect wide, lopsided results for `delta_F` and `t_23`. And a uniform
-prior that reaches far below zero gives grazing transits a lot of room, so
-let it go no more negative than your data need (`-t_14` reaches roughly
-`b = 1`). `fit.check()` prints a note whenever grazing transits are allowed.
+values are shallower grazes, up to `b = 1 + k`. Because the walkers step in
+`b`, the negative lower bound only sets how slight a graze is allowed, and
+grazing transits get no more than their share of `b`. `-t_14` reaches roughly
+`b = 1`; slighter grazes need a lower bound further below zero, since their
+`|t_23|` exceeds `t_14`. One caution: the shape of a grazing transit barely
+separates the planet's size from its path across the star, so expect wide,
+lopsided results for `delta_F` and `t_23`. `fit.check()` prints a note
+whenever grazing transits are allowed.
 
 ## Priors from a table
 

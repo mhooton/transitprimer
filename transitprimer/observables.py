@@ -27,13 +27,22 @@ is a label for how far past the limb the planet's path lies, not a time you
 could measure with a ruler: -0 is b = 1 - k, and more negative means a
 shallower graze, up to b = 1 + k where the planet misses the star.
 
+The fit describes the transit's shape with the impact parameter ``b`` in
+place of ``t_23`` (see ``TransitFit``), so this module also converts between
+the two: ``b_from_t23``, ``t23_from_b`` and ``orbit_from_b``.
+
 Only numpy is imported.
 """
 
 import numpy as np
 
 __all__ = ["observables_to_physical", "physical_to_observables",
-           "max_flat_duration"]
+           "max_flat_duration", "b_from_t23", "t23_from_b", "orbit_from_b"]
+
+
+def _plain(value):
+    """A 0-d array as a float, anything bigger as it is."""
+    return value if value.ndim else float(value)
 
 
 def observables_to_physical(delta_F, t_14, t_23, period, grazing=False):
@@ -125,3 +134,70 @@ def max_flat_duration(delta_F, t_14, period):
     k = np.sqrt(delta_F)
     sin14 = np.sin(np.pi * np.asarray(t_14, dtype=float) / period)
     return period / np.pi * np.arcsin(sin14 * (1.0 - k) / (1.0 + k))
+
+
+def b_from_t23(delta_F, t_14, t_23, period, grazing=False):
+    """Impact parameter b for these observables (the b that
+    ``observables_to_physical`` gives). NaN where they describe no transit."""
+    return observables_to_physical(delta_F, t_14, t_23, period, grazing)[1]
+
+
+def orbit_from_b(delta_F, t_14, b, period):
+    """Convert (delta_F, t_14, b, period) to (k, a_rs, inc_deg).
+
+    These are the steps the fit takes at every sample, because it uses b in
+    place of t_23:
+
+        k        = sqrt(delta_F)
+        a sin i  = sqrt((1 + k)**2 - b**2) / sin(pi * t_14 / P)
+        a_rs     = sqrt((a sin i)**2 + b**2)
+        cos i    = b / a_rs
+
+    The second line is the total duration of a circular orbit (Seager &
+    Mallen-Ornelas 2003), solved for the orbit's size; the third uses
+    b = a_rs cos i. A grazing transit (1 - k < b < 1 + k) needs nothing
+    special. Returns NaN in all three outputs where the values describe no
+    transit: b outside 0 to 1 + k, a depth outside 0 to 1, or a duration
+    longer than half the orbit.
+    """
+    delta_F, t_14, b, period = np.broadcast_arrays(
+        np.asarray(delta_F, dtype=float), np.asarray(t_14, dtype=float),
+        np.asarray(b, dtype=float), np.asarray(period, dtype=float))
+    with np.errstate(invalid="ignore", divide="ignore"):
+        k = np.sqrt(delta_F)
+        a_sin_i = np.sqrt((1.0 + k) ** 2 - b ** 2) / np.sin(np.pi * t_14 / period)
+        a_rs = np.sqrt(a_sin_i ** 2 + b ** 2)
+        inc_deg = np.degrees(np.arccos(b / a_rs))
+        ok = ((delta_F > 0.0) & (delta_F < 1.0) & (b >= 0.0) & (b < 1.0 + k)
+              & (t_14 > 0.0) & (t_14 < 0.5 * period) & (a_rs > 1.0 + k))
+    return tuple(_plain(np.where(ok, value, np.nan))
+                 for value in (k, a_rs, inc_deg))
+
+
+def t23_from_b(delta_F, t_14, b, period, grazing=False):
+    """Flat-bottom duration for a depth, total duration and impact parameter,
+    in the unit of ``t_14`` and ``period``.
+
+    Second and third contact are where the planet's centre is 1 - k from the
+    star's centre, so (with a sin i from ``orbit_from_b``)
+
+        sin(pi * t_23 / P) = sqrt((1 - k)**2 - b**2) / (a sin i)
+
+    For a grazing transit (b > 1 - k) the square root has nothing to take:
+    NaN, or with ``grazing=True`` the negative t_23 described at the top of
+    this module.
+    """
+    delta_F, t_14, b, period = np.broadcast_arrays(
+        np.asarray(delta_F, dtype=float), np.asarray(t_14, dtype=float),
+        np.asarray(b, dtype=float), np.asarray(period, dtype=float))
+    with np.errstate(invalid="ignore", divide="ignore"):
+        k = np.sqrt(delta_F)
+        sin14 = np.sin(np.pi * t_14 / period)
+        inside = (1.0 - k) ** 2 - b ** 2              # negative if grazing
+        sin23 = sin14 * np.sqrt(np.abs(inside) / ((1.0 + k) ** 2 - b ** 2))
+        t_23 = np.sign(inside) * period / np.pi * np.arcsin(sin23)
+        ok = ((delta_F > 0.0) & (delta_F < 1.0) & (b >= 0.0) & (b < 1.0 + k)
+              & (t_14 > 0.0) & (t_14 < 0.5 * period) & (sin23 <= 1.0))
+        if not grazing:
+            ok = ok & (inside >= 0.0)
+    return _plain(np.where(ok, t_23, np.nan))

@@ -6,7 +6,7 @@ import astropy.units as u
 
 from transitprimer import (transit_flux, observables_to_physical,
                           physical_to_observables, max_flat_duration,
-                          TransitFit)
+                          b_from_t23, t23_from_b, orbit_from_b, TransitFit)
 
 CASES = [  # k, b, a_rs, period [d]
     (0.1209, 0.50, 8.76, 3.52475),
@@ -335,6 +335,87 @@ def test_grazing_transit_is_recovered():
     # b and k trade off in a grazing transit, so only b is checked, loosely
     assert np.median(derived["b"].value) == pytest.approx(b, abs=0.12)
     assert "grazing" in fit.summary().loc["t_23", "meaning"]
+
+
+# ------------------------------------------- the walkers step in b (0.4.0)
+@pytest.mark.parametrize("k,b,a_rs,period", CASES + GRAZING)
+def test_b_conversions_agree_with_the_exact_mapping(k, b, a_rs, period):
+    delta_F, t_14, t_23 = physical_to_observables(k, b, a_rs, period,
+                                                  grazing=True)
+    assert t23_from_b(delta_F, t_14, b, period, grazing=True) == \
+        pytest.approx(t_23, rel=1e-9, abs=1e-12)
+    assert b_from_t23(delta_F, t_14, t_23, period, grazing=True) == \
+        pytest.approx(b, abs=1e-7)
+    k2, a2, inc2 = orbit_from_b(delta_F, t_14, b, period)
+    assert k2 == pytest.approx(k, rel=1e-12)
+    assert a2 == pytest.approx(a_rs, rel=1e-9)
+    assert inc2 == pytest.approx(np.degrees(np.arccos(b / a_rs)), abs=1e-9)
+
+
+def test_t23_from_b_at_the_edges():
+    k, period, t_14 = 0.1, 4.0, 0.08
+    # a central crossing has the longest flat bottom
+    assert t23_from_b(k ** 2, t_14, 0.0, period) == \
+        pytest.approx(max_flat_duration(k ** 2, t_14, period), rel=1e-12)
+    # b = 1 - k: the planet's limb touches the star's, no flat bottom left
+    assert t23_from_b(k ** 2, t_14, 1.0 - k, period) == pytest.approx(0.0, abs=1e-12)
+    # grazing: NaN unless switched on, then negative
+    assert np.isnan(t23_from_b(k ** 2, t_14, 0.95, period))
+    assert t23_from_b(k ** 2, t_14, 0.95, period, grazing=True) < 0.0
+    # a planet that misses the star, or a negative b, describes no transit
+    assert np.isnan(t23_from_b(k ** 2, t_14, 1.1, period, grazing=True))
+    assert np.all(np.isnan(orbit_from_b(k ** 2, t_14, -0.1, period)))
+    # arrays keep their shape
+    assert t23_from_b(np.full((3, 2), k ** 2), t_14, np.zeros((3, 2)),
+                      period).shape == (3, 2)
+
+
+def test_prior_is_flat_in_b_when_the_data_cannot_tell():
+    """With error bars so large that the light curve says nothing about the
+    transit's shape, the samples follow the prior: flat in b, not piled up
+    near the star's edge as a flat prior on t_23 would put them."""
+    time, flux, err, truth = _synthetic()
+    fit = _with_priors(TransitFit(time[::20], flux[::20], err[::20] * 1e4),
+                       truth)
+    fit.set_prior("t_23", 2.0, 0.01, 4.5)
+    fit.run(steps=2500, warmup=200, seed=1, progress=False)
+    b = fit.flat_sampled_chain[:, 4]
+    k = np.sqrt(fit.flat_chain[:, 2])
+    assert 0.4 < np.mean(b < 0.5 * (1.0 - k)) < 0.6
+    # a flat prior on t_23 would have put about 7% there; the samples, read
+    # as t_23, still keep to the limits given
+    t_23 = fit.flat_chain[:, 4]
+    assert t_23.min() >= 0.01 and t_23.max() <= 4.5
+
+
+def test_t23_limits_are_kept_and_both_chains_agree(monkeypatch):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    monkeypatch.setattr(plt, "show", lambda *a, **k: None)
+    time, flux, err, truth = _synthetic()
+    fit = _with_priors(TransitFit(time, flux, err), truth)
+    fit.set_prior("delta_F", truth["delta_F"], 0.002, 0.02)
+    fit.set_prior("t_14", truth["t_14"], 1.5, 5.0)
+    lo, hi = truth["t_23"] - 0.1, truth["t_23"] + 0.3
+    fit.set_prior("t_23", truth["t_23"], lo, hi)
+    fit.run(steps=600, warmup=150, seed=4, progress=False)
+    assert fit.names[4] == "t_23" and fit.sampled_names[4] == "b"
+    t_23 = fit.chain[..., 4]
+    assert t_23.min() >= lo and t_23.max() <= hi
+    back = t23_from_b(fit.chain[..., 2], fit.chain[..., 3] / 24,
+                      fit.sampled_chain[..., 4], fit.chain[..., 1]) * 24
+    assert back == pytest.approx(t_23, rel=1e-10)
+    assert fit.derived()["b"].value == pytest.approx(fit.flat_sampled_chain[:, 4])
+    # every column other than t_23 / b is the same in the two chains
+    others = [i for i in range(len(fit.names)) if i != 4]
+    assert np.array_equal(fit.chain[..., others], fit.sampled_chain[..., others])
+    assert fit.plot_chains(sampled=True) is not None
+    assert fit.plot_corner(parameters=["delta_F", "t_14", "b"],
+                           sampled=True) is not None
+    with pytest.raises(ValueError, match="sampled=True"):
+        fit.plot_corner(parameters=["b"])
+    plt.close("all")
 
 
 # ------------------------------------------------- priors table and checks
