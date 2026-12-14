@@ -176,7 +176,7 @@ def test_walkthrough_story():
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    from transitprimer import walkthrough
+    from transitprimer.graphics import fitting as walkthrough
     steps = walkthrough._story()[4]
     assert [s["accepted"] for s in steps] == [True, False, True, False, True]
     assert steps[3]["alpha"] == pytest.approx(0.35, abs=0.005)
