@@ -32,12 +32,40 @@ Also included: `simulated_transit()`, a light curve with known true values,
 and `mcmc_walkthrough()`, a step-by-step picture of how one walker accepts
 and rejects proposals.
 
+## Graphics
+
+`transitprimer.graphics` holds figures and widgets for learning about
+transits and about finding planets with TESS, one module per question:
+
+- `transit`: what does a transiting planet do to the light we see?
+- `detection`: how is a transit found in TESS data?
+- `observing`: how is the light measured?
+- `false_positives`: is it really a planet, and on that star?
+- `fitting`: what does a fit tell you, and for how long?
+
+```python
+from transitprimer.graphics import interactive_transit, beb_explorer
+interactive_transit()        # sliders and a Play button in a notebook
+beb_explorer(T_alpha=8000)   # a still anywhere else, or with interactive=False
+```
+
+The widgets need `pip install "transitprimer[notebook]"`. The TESS numbers
+the graphics use (pixel scale, sector length, cadence, bandpass and a
+reference noise level) are in `transitprimer.tess`.
+
 ## Layout
 
 - `transitprimer/` the package: `model.py` (numpy transit model with quadratic
   limb darkening), `observables.py` (light-curve quantities to and from the
   physical ones, after Seager & Mallén-Ornelas 2003), `fit.py`, `plots.py`,
-  `walkthrough.py`, `examples.py`.
+  `examples.py`, `tess.py`, and `graphics/` (one module per theme, plus
+  `_widgets.py`, the machinery the widgets share).
+- `docs/` the Sphinx site for Read the Docs (`.readthedocs.yaml`); every
+  figure in it is drawn at build time by calling the graphic, and the widgets'
+  Play sweeps are replayed as animations.
+- `examples/` one notebook per theme, opened in Colab by the buttons on the
+  documentation pages so the widgets can be used live. They are written by
+  `examples/make_examples.py`; edit that, not the notebooks.
 - `tests/` run with `python3 -m pytest -q`. The model tests compare against
   `batman`.
 - `validation/` a comparison with an allesfitter fit of HD 209458 b.

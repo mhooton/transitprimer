@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "transitprimer"
-description = "A teaching package for fitting exoplanet transit light curves by MCMC"
+description = "A teaching package for exoplanet transits: fitting light curves by MCMC, and graphics for learning about transits and TESS"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "BSD-3-Clause"
@@ -30,7 +30,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-notebook = ["ipywidgets", "tqdm"]
+notebook = ["ipywidgets", "ipympl", "tqdm"]
+docs = ["sphinx", "myst-parser", "sphinx-rtd-theme", "ipywidgets"]
 test = ["pytest", "batman-package"]
 
 [project.urls]
@@ -38,7 +39,7 @@ Repository = "https://github.com/mhooton/transitprimer"
 Issues = "https://github.com/mhooton/transitprimer/issues"
 
 [tool.setuptools]
-packages = ["transitprimer"]
+packages = ["transitprimer", "transitprimer.graphics"]
 
 [tool.setuptools.dynamic]
 version = {attr = "transitprimer.__version__"}

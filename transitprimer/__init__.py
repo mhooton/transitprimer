@@ -1,7 +1,7 @@
 """transitprimer: transit light-curve fitting for people doing it for the
 first time."""
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 from .model import orbit_separation, quadratic_ld_flux, transit_flux
 from .observables import (observables_to_physical, physical_to_observables,
@@ -22,6 +22,10 @@ def __getattr__(name):
         from .fit import TransitFit
         return TransitFit
     if name == "mcmc_walkthrough":
-        from .walkthrough import mcmc_walkthrough
+        from .graphics.fitting import mcmc_walkthrough
         return mcmc_walkthrough
+    if name in ("graphics", "tess"):
+        # The graphics need matplotlib and astropy; load them on first use.
+        import importlib
+        return importlib.import_module(f".{name}", __name__)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
