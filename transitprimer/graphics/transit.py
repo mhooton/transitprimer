@@ -69,7 +69,7 @@ def _ld_flux(z, p, u):
 @_widgets.notebook_style(12)
 def interactive_transit(rp=0.121, b=0.30, u=0.0, show_radii=False,
                         show_contact_points=False, show_b_derivation=False,
-                        x=None, interactive=None):
+                        x=None, interactive=None, scale=1.0):
     """Watch a planet cross its star and trace out the transit light curve.
 
     The planet moves along a straight chord across a limb-darkened star, and
@@ -92,6 +92,10 @@ def interactive_transit(rp=0.121, b=0.30, u=0.0, show_radii=False,
     interactive : bool or None
         ``None`` shows the widget in a notebook and draws a still anywhere
         else; ``False`` always draws the still.
+    scale : float
+        How large to draw it, relative to the size it was designed at (1).
+        Text, lines and markers all scale together, so the layout stays
+        the same.
 
     Returns
     -------
@@ -405,7 +409,7 @@ def interactive_transit(rp=0.121, b=0.30, u=0.0, show_radii=False,
     s_x  = W.FloatSlider(value=x0, min=-XMAX, max=XMAX, step=2 * XMAX / N_FRAMES,
                          description='x/R⋆', readout_format='.2f',
                          continuous_update=True, style=_sty,
-                         layout=W.Layout(width='520px'))
+                         layout=W.Layout(width=_widgets.px(520, scale)))
     chk  = W.Checkbox(value=show_contact_points, description='Show contact points',
                       indent=False, style=_sty)
     chk_r = W.Checkbox(value=show_radii, description='Show radii',
@@ -687,7 +691,7 @@ def interactive_transit(rp=0.121, b=0.30, u=0.0, show_radii=False,
 
 
 @_widgets.notebook_style(12)
-def interactive_period(t=None, interactive=None):
+def interactive_period(t=None, interactive=None, scale=1.0):
     """Show what the period P and the epoch t0 of a transit light curve mean.
 
     A planet follows a circular orbit, seen almost edge-on, while its light
@@ -705,6 +709,10 @@ def interactive_period(t=None, interactive=None):
     interactive : bool or None
         ``None`` shows the widget in a notebook and draws a still anywhere
         else; ``False`` always draws the still.
+    scale : float
+        How large to draw it, relative to the size it was designed at (1).
+        Text, lines and markers all scale together, so the layout stays
+        the same.
 
     Returns
     -------
@@ -827,7 +835,7 @@ def interactive_period(t=None, interactive=None):
                         description='time', readout=False,
                         continuous_update=True,
                         style={'description_width': 'initial'},
-                        layout=W.Layout(width='520px'))
+                        layout=W.Layout(width=_widgets.px(520, scale)))
     play = W.Play(value=0, min=0, max=N_FRAMES, step=1, interval=60)
 
     def _on_frame(change):
@@ -866,12 +874,19 @@ def interactive_period(t=None, interactive=None):
 
 
 @_widgets.notebook_style(12)
-def aRs_figure():
+def aRs_figure(scale=1.0):
     """How a/R* is linked to the light curve, in two panels.
 
     The orbit sets how fast the planet moves (left); the chord it cuts across
     the star sets how long the transit lasts (right). Together they tie the
     scaled orbital distance a/R* to the period and the transit durations.
+
+    Parameters
+    ----------
+    scale : float
+        How large to draw it, relative to the size it was designed at (1).
+        Text, lines and markers all scale together, so the layout stays
+        the same.
 
     Returns
     -------
@@ -1088,7 +1103,7 @@ def aRs_figure():
 @_widgets.notebook_style(11)
 def interactive_phasefold(phase=None, show_dayside=True,
                           show_contact_points=True, show_stages=False,
-                          interactive=None):
+                          interactive=None, scale=1.0):
     """Follow a planet round one whole orbit and watch the light curve it makes.
 
     The light curve is wrapped into the orbit's own projected shape and joined
@@ -1111,6 +1126,10 @@ def interactive_phasefold(phase=None, show_dayside=True,
     interactive : bool or None
         ``None`` shows the widget in a notebook and draws a still anywhere
         else; ``False`` always draws the still.
+    scale : float
+        How large to draw it, relative to the size it was designed at (1).
+        Text, lines and markers all scale together, so the layout stays
+        the same.
 
     Returns
     -------
@@ -1374,7 +1393,7 @@ def interactive_phasefold(phase=None, show_dayside=True,
     s_phase = W.FloatSlider(value=ph0, min=0.0, max=1.0, step=1.0 / N_FRAMES,
                             description='orbital phase', readout_format='.2f',
                             continuous_update=True, style=_sty,
-                            layout=W.Layout(width='520px'))
+                            layout=W.Layout(width=_widgets.px(520, scale)))
     chk_day = W.Checkbox(value=show_dayside, description='Show dayside', indent=False,
                          style=_sty)
     chk = W.Checkbox(value=show_contact_points, description='Show contact points', indent=False,

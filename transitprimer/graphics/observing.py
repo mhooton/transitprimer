@@ -18,9 +18,16 @@ __all__ = ["angular_ladder_figure", "duty_cycle_figure",
 
 
 @_widgets.notebook_style(11)
-def angular_ladder_figure():
+def angular_ladder_figure(scale=1.0):
     """Angles from a ground-based camera pixel to a whole TESS camera, on one
     logarithmic scale: a factor of about two million, top to bottom.
+
+    Parameters
+    ----------
+    scale : float
+        How large to draw it, relative to the size it was designed at (1).
+        Text, lines and markers all scale together, so the layout stays
+        the same.
 
     Returns
     -------
@@ -62,7 +69,7 @@ def angular_ladder_figure():
 
 
 @_widgets.notebook_style(11)
-def duty_cycle_figure(exposure=26.0, dead_time=25.6):
+def duty_cycle_figure(exposure=26.0, dead_time=25.6, scale=1.0):
     """How much of an observing sequence is spent collecting light.
 
     Each frame is followed by dead time (reading out the detector and other
@@ -76,6 +83,10 @@ def duty_cycle_figure(exposure=26.0, dead_time=25.6):
         The exposure time to mark, in seconds.
     dead_time : float
         Dead time per frame, in seconds.
+    scale : float
+        How large to draw it, relative to the size it was designed at (1).
+        Text, lines and markers all scale together, so the layout stays
+        the same.
 
     Returns
     -------
@@ -169,7 +180,7 @@ def _differential_photometry_data():
 
 
 @_widgets.notebook_style(12)
-def differential_photometry_figure():
+def differential_photometry_figure(scale=1.0):
     """Why we divide by a comparison star.
 
     A simulated 4-hour observation: a target star with a 0.5% transit and a
@@ -177,6 +188,13 @@ def differential_photometry_figure():
     trend and correlated systematics. The first figure shows each star's raw
     light curve, buried under those effects; the second divides target by
     comparison, which cancels them and leaves the transit.
+
+    Parameters
+    ----------
+    scale : float
+        How large to draw it, relative to the size it was designed at (1).
+        Text, lines and markers all scale together, so the layout stays
+        the same.
 
     Returns
     -------

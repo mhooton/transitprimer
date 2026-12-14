@@ -14,23 +14,71 @@ sweep as an animation for pages that cannot run Python.
 import contextlib
 import functools
 import importlib.util
+import inspect
+import math
+import numbers
 import sys
 
 import numpy as np
 import matplotlib.pyplot as plt
 
 
-def notebook_style(font_size):
-    """Draw with the base font size the graphic was designed at, without
-    changing the user's own matplotlib settings."""
+def _check_scale(scale):
+    """``scale`` as a float, or a ValueError if it is not a positive number."""
+    if (isinstance(scale, bool) or not isinstance(scale, numbers.Real)
+            or not math.isfinite(scale) or scale <= 0):
+        raise ValueError(
+            f"scale must be a positive number, such as 0.7 or 1.5; got {scale!r}")
+    return float(scale)
+
+
+def notebook_style(font_size=None):
+    """Draw with the base font size the graphic was designed at (if given),
+    at the size its ``scale`` argument asks for, without changing the user's
+    own matplotlib settings.
+
+    ``scale`` multiplies the figure's dots per inch, relative to the user's
+    own setting. The figure keeps its size in inches, so text, lines and
+    markers all grow or shrink together and the layout is unchanged; only
+    the number of pixels it takes on screen changes. Every graphic takes
+    its resolution from the settings, so this one place sizes all of them.
+    """
     def decorate(func):
+        signature = inspect.signature(func)
+
         @functools.wraps(func)
         def wrapper(*args, **kwargs):
-            with plt.rc_context({"font.size": font_size}):
+            bound = signature.bind(*args, **kwargs)
+            scale = _check_scale(bound.arguments.get("scale", 1.0))
+            rc = {"figure.dpi": plt.rcParams["figure.dpi"] * scale}
+            if font_size is not None:
+                rc["font.size"] = font_size
+            with plt.rc_context(rc):
                 return func(*args, **kwargs)
         wrapper.font_size = font_size
         return wrapper
     return decorate
+
+
+def restyled(callback):
+    """Let a callback that draws later keep the graphic's style.
+
+    ipywidgets' ``interactive`` and button handlers call back after the
+    graphic has returned, outside :func:`notebook_style`, so a figure drawn
+    then would take the user's own font size and resolution. Wrapped while
+    the graphic is running, the callback draws with the same settings."""
+    rc = {key: plt.rcParams[key] for key in ("font.size", "figure.dpi")}
+
+    @functools.wraps(callback)
+    def wrapper(*args, **kwargs):
+        with plt.rc_context(rc):
+            return callback(*args, **kwargs)
+    return wrapper
+
+
+def px(width, scale):
+    """A control's width in CSS pixels, scaled with its figure."""
+    return f"{round(width * scale)}px"
 
 
 def use_widgets(interactive):
@@ -128,7 +176,7 @@ def sweep_html(graphic, slider, frames=60, interval=100, dpi=60, **kwargs):
     """
     from matplotlib.animation import FuncAnimation
 
-    rc = {"font.size": getattr(graphic, "font_size", plt.rcParams["font.size"]),
+    rc = {"font.size": getattr(graphic, "font_size", None) or plt.rcParams["font.size"],
           "savefig.dpi": dpi,
           "animation.frame_format": "jpeg"}   # about half the size of PNG
     with plt.rc_context(rc):

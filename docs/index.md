@@ -17,6 +17,13 @@ In a Jupyter or Colab notebook the widgets appear with sliders and buttons.
 Everywhere else, including these pages, each one is drawn as a still: the
 same figure, for the settings given.
 
+Every graphic takes `scale`, which draws it larger or smaller than the size
+it was designed at: `planck_figure(scale=0.6)` is 60% of that size. Text,
+lines and markers all scale together, so the layout stays the same. It
+changes how many pixels the graphic takes on screen, which matters most for
+the widgets and for windows opened from a script; a notebook already shrinks
+a still that is wider than the page.
+
 ```{toctree}
 :maxdepth: 1
 :caption: Graphics

@@ -192,15 +192,20 @@ def _draw_stage(stage):
     return fig
 
 
-def mcmc_walkthrough(interactive=None, stage=None):
+@_widgets.notebook_style()
+def mcmc_walkthrough(interactive=None, stage=None, scale=1.0):
     """Step through five moves of an MCMC walker, one stage at a time.
 
     In a notebook this shows *Back* and *Next* buttons. With
     ``interactive=False`` every stage is drawn one after another instead, and
-    ``stage=n`` draws just stage n (counting from 1).
+    ``stage=n`` draws just stage n (counting from 1). ``scale`` draws it
+    larger or smaller than the size it was designed at (1); text, lines and
+    markers all scale together, so the layout stays the same.
     """
     total = n_stages()
     if stage is not None:
+        if isinstance(stage, bool) or not 1 <= int(stage) <= total:
+            raise ValueError(f"stage counts from 1 to {total}; got {stage!r}")
         fig = _draw_stage(int(stage) - 1)
         plt.show()
         return fig
@@ -238,6 +243,8 @@ def mcmc_walkthrough(interactive=None, stage=None):
             out.clear_output(wait=True)
             _draw_stage(state["stage"])
             plt.show()
+
+    render = _widgets.restyled(render)   # the buttons redraw after we return
 
     def move(step):
         def handler(_):
@@ -278,7 +285,7 @@ def _forecast_cases(sigma_t_minutes, gap_years, period, sector_days):
 
 @_widgets.notebook_style(11)
 def ephemeris_forecast_figure(sigma_t_minutes=20.0, gap_years=2.0, period=4.0,
-                              sector_days=tess.SECTOR_DAYS, t14_hours=2.0):
+                              sector_days=tess.SECTOR_DAYS, t14_hours=2.0, scale=1.0):
     """How uncertain the predicted time of a future transit becomes.
 
     A planet's transits are timed in one TESS sector; the uncertainty of the
@@ -299,6 +306,10 @@ def ephemeris_forecast_figure(sigma_t_minutes=20.0, gap_years=2.0, period=4.0,
         Length of a sector, in days.
     t14_hours : float
         Transit duration, in hours.
+    scale : float
+        How large to draw it, relative to the size it was designed at (1).
+        Text, lines and markers all scale together, so the layout stays
+        the same.
 
     Returns
     -------
