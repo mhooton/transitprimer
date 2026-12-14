@@ -260,3 +260,21 @@ def test_every_theme_page_has_a_working_colab_button():
         text = (DOCS / "graphics" / f"{page}.md").read_text()
         assert f"```{{colab}} {page}.ipynb" in text
         assert (EXAMPLES / f"{page}.ipynb").exists()
+
+
+def test_docs_plots_go_through_eval_rst_with_their_own_filenames():
+    # MyST cannot run matplotlib's plot directive itself (it lacks
+    # insert_input), so each plot sits in an eval-rst block. Each such block
+    # is parsed as a document of its own, which restarts the plot counter,
+    # so every plot needs its own :filename-prefix: or they overwrite one
+    # another's images.
+    import re
+    prefixes = []
+    for page in sorted((DOCS / "graphics").glob("*.md")):
+        text = page.read_text()
+        assert "```{plot}" not in text, page.name
+        n_plots = text.count(".. plot::")
+        found = re.findall(r"\.\. plot::\n   :filename-prefix: (\S+)\n", text)
+        assert len(found) == n_plots, page.name
+        prefixes += found
+    assert prefixes and len(prefixes) == len(set(prefixes))

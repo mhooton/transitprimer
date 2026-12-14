@@ -13,8 +13,11 @@ involved have different temperatures.
 
 ## Where stars give out their light
 
-```{plot}
-graphics.planck_figure()
+```{eval-rst}
+.. plot::
+   :filename-prefix: false_positives-1
+
+   graphics.planck_figure()
 ```
 
 ```{eval-rst}
@@ -23,8 +26,11 @@ graphics.planck_figure()
 
 ## Depth against wavelength
 
-```{plot}
-graphics.depth_vs_wavelength_figure()
+```{eval-rst}
+.. plot::
+   :filename-prefix: false_positives-2
+
+   graphics.depth_vs_wavelength_figure()
 ```
 
 ```{eval-rst}
@@ -35,8 +41,11 @@ graphics.depth_vs_wavelength_figure()
 
 In a notebook, sliders set the three temperatures and the pair's distance.
 
-```{plot}
-graphics.beb_explorer()
+```{eval-rst}
+.. plot::
+   :filename-prefix: false_positives-3
+
+   graphics.beb_explorer()
 ```
 
 ```{eval-rst}

@@ -14,12 +14,18 @@ magnitude; the box gives the signal-to-noise ratio of one transit and of all
 of them stacked. Buttons in a notebook switch star, planet and the number of
 sectors.
 
-```{plot}
-graphics.interactive_injection()
+```{eval-rst}
+.. plot::
+   :filename-prefix: detection-1
+
+   graphics.interactive_injection()
 ```
 
-```{plot}
-graphics.interactive_injection(star="OGLE-TR-56", planet="Neptune", yscale="Zoom to fit")
+```{eval-rst}
+.. plot::
+   :filename-prefix: detection-2
+
+   graphics.interactive_injection(star="OGLE-TR-56", planet="Neptune", yscale="Zoom to fit")
 ```
 
 ```{eval-rst}
@@ -32,16 +38,22 @@ Folding on the period lays every transit on top of the others, so a signal
 too faint to see in one transit stands out. Fold on the wrong period and the
 transits scatter.
 
-```{plot}
-graphics.fold_figure()
+```{eval-rst}
+.. plot::
+   :filename-prefix: detection-3
+
+   graphics.fold_figure()
 ```
 
 ```{eval-rst}
 .. autofunction:: transitprimer.graphics.fold_figure
 ```
 
-```{plot}
-graphics.wrong_period_figure()
+```{eval-rst}
+.. plot::
+   :filename-prefix: detection-4
+
+   graphics.wrong_period_figure()
 ```
 
 ```{eval-rst}

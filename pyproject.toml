@@ -31,7 +31,7 @@ dependencies = [
 
 [project.optional-dependencies]
 notebook = ["ipywidgets", "ipympl", "tqdm"]
-docs = ["sphinx", "myst-parser", "sphinx-rtd-theme", "ipywidgets"]
+docs = ["sphinx", "myst-parser", "sphinx-rtd-theme", "ipywidgets", "matplotlib>=3.11"]
 test = ["pytest", "batman-package"]
 
 [project.urls]
