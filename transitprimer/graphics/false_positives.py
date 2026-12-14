@@ -40,10 +40,17 @@ def planck_function(wavelength, temperature):
 
 
 @_widgets.notebook_style(11)
-def planck_figure():
+def planck_figure(scale=1.0):
     """Blackbody spectra of stars from type O to type M, with the g' and TESS
     bands marked: absolute (top, log scale) and each normalised to its own
     peak (bottom), which shows where each star gives out most of its light.
+
+    Parameters
+    ----------
+    scale : float
+        How large to draw it, relative to the size it was designed at (1).
+        Text, lines and markers all scale together, so the layout stays
+        the same.
 
     Returns
     -------
@@ -143,7 +150,7 @@ def _blend_depths(T_1, R_1, T_alpha, R_alpha, T_beta, R_beta, dist_mult):
 
 @_widgets.notebook_style(11)
 def depth_vs_wavelength_figure(T_1=5800, R_1=1.0, T_alpha=9000, R_alpha=1.8,
-                               T_beta=4500, R_beta=0.75, dist_mult=33.0):
+                               T_beta=4500, R_beta=0.75, dist_mult=33.0, scale=1.0):
     """Eclipse depth against wavelength for a blended eclipsing binary.
 
     The target, Star 1, shares its pixel with a fainter, more distant pair:
@@ -159,6 +166,10 @@ def depth_vs_wavelength_figure(T_1=5800, R_1=1.0, T_alpha=9000, R_alpha=1.8,
         Their radii, in solar radii.
     dist_mult : float
         How many times further away the eclipsing pair is than Star 1.
+    scale : float
+        How large to draw it, relative to the size it was designed at (1).
+        Text, lines and markers all scale together, so the layout stays
+        the same.
 
     Returns
     -------
@@ -327,7 +338,7 @@ def _draw_blend(T1, T_alpha, T_beta, log_dist):
 
 @_widgets.notebook_style(11)
 def beb_explorer(T1=5800, T_alpha=9000, T_beta=4500, log_dist=1.52,
-                 interactive=None):
+                 interactive=None, scale=1.0):
     """Change the stars in a blended eclipsing binary and watch its colour.
 
     Left: the light of the target (Star 1) and of the eclipsing pair (Alpha,
@@ -348,6 +359,10 @@ def beb_explorer(T1=5800, T_alpha=9000, T_beta=4500, log_dist=1.52,
     interactive : bool or None
         ``None`` shows sliders in a notebook and draws a still anywhere else;
         ``False`` always draws the still.
+    scale : float
+        How large to draw it, relative to the size it was designed at (1).
+        Text, lines and markers all scale together, so the layout stays
+        the same.
 
     Returns
     -------
@@ -361,21 +376,21 @@ def beb_explorer(T1=5800, T_alpha=9000, T_beta=4500, log_dist=1.52,
     T1_slider     = FloatSlider(value=T1,  min=3000, max=10000, step=100,
                                 description='T₁ (K)',       continuous_update=False,
                                 style={'description_width': '80px'},
-                                layout={'width': '500px'})
+                                layout={'width': _widgets.px(500, scale)})
     Talpha_slider = FloatSlider(value=T_alpha,  min=3000, max=10000, step=100,
                                 description='Tα (K)',       continuous_update=False,
                                 style={'description_width': '80px'},
-                                layout={'width': '500px'})
+                                layout={'width': _widgets.px(500, scale)})
     Tbeta_slider  = FloatSlider(value=T_beta,  min=3000, max=10000, step=100,
                                 description='Tβ (K)',       continuous_update=False,
                                 style={'description_width': '80px'},
-                                layout={'width': '500px'})
+                                layout={'width': _widgets.px(500, scale)})
     dist_slider   = FloatSlider(value=log_dist,  min=0.3,  max=1.7,  step=0.02,
                                 description='log₁₀(dist)', continuous_update=False,
                                 style={'description_width': '80px'},
-                                layout={'width': '500px'},
+                                layout={'width': _widgets.px(500, scale)},
                                 readout_format='.2f')
-    return _interactive(_draw_blend,
+    return _interactive(_widgets.restyled(_draw_blend),
                         T1=T1_slider,
                         T_alpha=Talpha_slider,
                         T_beta=Tbeta_slider,

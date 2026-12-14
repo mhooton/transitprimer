@@ -87,7 +87,7 @@ def _transit_snr(star, planet, double=False):
 @_widgets.notebook_style(11)
 def interactive_injection(star="HD 209458", planet="HD 209458 b", double=False,
                           yscale="Comparison (fixed)", xscale="Full series",
-                          interactive=None):
+                          interactive=None, scale=1.0):
     """Could TESS see this planet around this star?
 
     A sector of simulated TESS photometry for a bright star (HD 209458,
@@ -110,6 +110,10 @@ def interactive_injection(star="HD 209458", planet="HD 209458 b", double=False,
     interactive : bool or None
         ``None`` shows buttons in a notebook and draws a still anywhere else;
         ``False`` always draws the still.
+    scale : float
+        How large to draw it, relative to the size it was designed at (1).
+        Text, lines and markers all scale together, so the layout stays
+        the same.
 
     Returns
     -------
@@ -167,7 +171,7 @@ def interactive_injection(star="HD 209458", planet="HD 209458 b", double=False,
 
     from ipywidgets import interactive as _interactive, ToggleButtons, Checkbox
     return _interactive(
-        show_injection,
+        _widgets.restyled(show_injection),
         star   = ToggleButtons(options=list(STARS_TMAG), value=star,
                                description='Star:'),
         planet = ToggleButtons(options=list(depths), value=planet,
@@ -217,11 +221,18 @@ def _fold(time, t0, period):
 
 
 @_widgets.notebook_style(11)
-def fold_figure():
+def fold_figure(scale=1.0):
     """A simulated light curve in time, then folded on its true period.
 
     Top: 27 days with transits every 3.5 days. Bottom: the same data folded
     on the period, so every transit lands at phase 0.
+
+    Parameters
+    ----------
+    scale : float
+        How large to draw it, relative to the size it was designed at (1).
+        Text, lines and markers all scale together, so the layout stays
+        the same.
 
     Returns
     -------
@@ -271,7 +282,7 @@ def fold_figure():
 
 
 @_widgets.notebook_style(11)
-def wrong_period_figure(wrong_period=3.0):
+def wrong_period_figure(wrong_period=3.0, scale=1.0):
     """The same simulated light curve folded on the true period and on a
     wrong one: only the true period stacks the transits together.
 
@@ -279,6 +290,10 @@ def wrong_period_figure(wrong_period=3.0):
     ----------
     wrong_period : float
         The wrong period to fold on, in days (the true one is 3.525 days).
+    scale : float
+        How large to draw it, relative to the size it was designed at (1).
+        Text, lines and markers all scale together, so the layout stays
+        the same.
 
     Returns
     -------
@@ -327,7 +342,7 @@ def wrong_period_figure(wrong_period=3.0):
 
 
 @_widgets.notebook_style(11)
-def bls_animation(frame=None):
+def bls_animation(frame=None, scale=1.0):
     """A box-least-squares search, one trial period at a time.
 
     Top: the simulated light curve with the best box model for the trial
@@ -338,6 +353,10 @@ def bls_animation(frame=None):
     ----------
     frame : int, optional
         Draw just this frame (counting from 0) as a still figure.
+    scale : float
+        How large to draw it, relative to the size it was designed at (1).
+        Text, lines and markers all scale together, so the layout stays
+        the same.
 
     Returns
     -------

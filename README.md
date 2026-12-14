@@ -44,9 +44,10 @@ transits and about finding planets with TESS, one module per question:
 - `fitting`: what does a fit tell you, and for how long?
 
 ```python
-from transitprimer.graphics import interactive_transit, beb_explorer
+from transitprimer.graphics import interactive_transit, beb_explorer, planck_figure
 interactive_transit()        # sliders and a Play button in a notebook
 beb_explorer(T_alpha=8000)   # a still anywhere else, or with interactive=False
+planck_figure(scale=0.6)     # any graphic, drawn at 60% of its design size
 ```
 
 The widgets need `pip install "transitprimer[notebook]"`. The TESS numbers

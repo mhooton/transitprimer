@@ -132,6 +132,119 @@ def test_button_and_slider_widgets_build_when_live(monkeypatch, call):
     assert isinstance(widget, ipywidgets.interactive)
 
 
+# --- scale -------------------------------------------------------------------
+
+# Every graphic, with what it needs to return figures rather than a widget
+GRAPHICS = {
+    "interactive_transit": {}, "interactive_period": {}, "aRs_figure": {},
+    "interactive_phasefold": {}, "interactive_injection": {}, "fold_figure": {},
+    "wrong_period_figure": {}, "bls_animation": {"frame": 8},
+    "angular_ladder_figure": {}, "duty_cycle_figure": {},
+    "differential_photometry_figure": {}, "planck_figure": {},
+    "depth_vs_wavelength_figure": {}, "beb_explorer": {},
+    "mcmc_walkthrough": {"stage": 3}, "ephemeris_forecast_figure": {},
+}
+
+
+def _figures(result):
+    return list(result) if isinstance(result, tuple) else [result]
+
+
+def test_the_scale_tests_cover_every_graphic():
+    modules = {"transit", "detection", "observing", "false_positives", "fitting"}
+    assert set(GRAPHICS) == set(graphics.__all__) - modules
+
+
+@pytest.mark.parametrize("name", list(GRAPHICS))
+def test_scale_sizes_the_whole_graphic(name):
+    import inspect
+    draw = getattr(graphics, name)
+    assert inspect.signature(draw).parameters["scale"].default == 1.0
+    normal = _figures(draw(**GRAPHICS[name]))
+    half = _figures(draw(scale=0.5, **GRAPHICS[name]))
+    for a, b in zip(normal, half):
+        # same inches, so the same layout; half the dots per inch, so half
+        # the pixels in each direction
+        assert a.dpi == pytest.approx(plt.rcParams["figure.dpi"])
+        assert b.dpi == pytest.approx(0.5 * a.dpi)
+        assert np.allclose(a.get_size_inches(), b.get_size_inches())
+        wa, ha = a.canvas.get_width_height()
+        wb, hb = b.canvas.get_width_height()
+        assert abs(wb - wa / 2) <= 1 and abs(hb - ha / 2) <= 1
+
+
+def test_scale_follows_the_users_own_resolution():
+    with plt.rc_context({"figure.dpi": 72}):
+        assert graphics.duty_cycle_figure(scale=2).dpi == pytest.approx(144)
+
+
+@pytest.mark.parametrize("bad", [0, -1, float("nan"), float("inf"), "2",
+                                 True, None])
+def test_scale_must_be_a_positive_number(bad):
+    with pytest.raises(ValueError, match="scale must be a positive number"):
+        graphics.duty_cycle_figure(scale=bad)
+
+
+def test_scale_does_not_leak():
+    before = plt.rcParams["figure.dpi"]
+    graphics.aRs_figure(scale=2)
+    assert plt.rcParams["figure.dpi"] == before
+
+
+def test_control_widths_scale():
+    assert _widgets.px(520, 1) == "520px"
+    assert _widgets.px(520, 0.5) == "260px"
+
+
+@pytest.mark.parametrize("call, control, new", [
+    (graphics.interactive_injection, "Star:", "OGLE-TR-56"),
+    (graphics.beb_explorer, "T₁ (K)", 6000.0),
+])
+def test_live_redraws_keep_the_font_and_scale(monkeypatch, call, control, new):
+    # ipywidgets redraws after the graphic has returned; before 0.5.1 the
+    # redraws fell back to the user's own font size
+    pytest.importorskip("ipywidgets")
+    monkeypatch.setattr(_widgets, "use_widgets", lambda interactive: True)
+    from matplotlib.text import Text
+
+    def font_sizes(fig):
+        return sorted({t.get_fontsize() for t in fig.findobj(Text)
+                       if t.get_text().strip()})
+
+    widget = call(scale=0.5)
+    first = plt.figure(plt.get_fignums()[-1])      # drawn during the call
+    moved = next(c for c in widget.children
+                 if getattr(c, "description", None) == control)
+    moved.value = new
+    fig = plt.figure(plt.get_fignums()[-1])        # drawn after it returned
+    assert fig is not first
+    assert font_sizes(fig) == font_sizes(first)
+    assert 11 in font_sizes(fig)
+    assert fig.dpi == pytest.approx(0.5 * plt.rcParams["figure.dpi"])
+    if call is graphics.beb_explorer:
+        assert moved.layout.width == "250px"
+
+
+def test_walkthrough_buttons_redraw_at_the_asked_scale(monkeypatch):
+    pytest.importorskip("ipywidgets")
+    import IPython
+    import IPython.display
+    shown = []
+    monkeypatch.setattr(IPython, "get_ipython", lambda: object())
+    monkeypatch.setattr(IPython.display, "display", shown.append)
+    graphics.mcmc_walkthrough(scale=0.5)
+    forward = shown[0].children[0].children[1]
+    forward.click()                  # after the call has returned
+    fig = plt.figure(plt.get_fignums()[-1])
+    assert fig.dpi == pytest.approx(0.5 * plt.rcParams["figure.dpi"])
+
+
+@pytest.mark.parametrize("bad", [0, -1, fitting.n_stages() + 1])
+def test_walkthrough_stage_must_be_in_range(bad):
+    with pytest.raises(ValueError, match="stage counts from 1"):
+        graphics.mcmc_walkthrough(stage=bad)
+
+
 # --- the TESS numbers ----------------------------------------------------------
 
 def test_tess_numbers():
