@@ -13,6 +13,7 @@ Documentation, with no change to what the package does.
 - A new theme, sharper figures that enlarge when clicked, and descriptions of every
   picture for screen readers.
 - The tests now run on every pull request.
+- [An About page](https://transitprimer.readthedocs.io/en/latest/about.html).
 
 ## 0.5.1
 

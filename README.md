@@ -5,8 +5,9 @@
 [![Tests](https://github.com/mhooton/transitprimer/actions/workflows/tests.yml/badge.svg)](https://github.com/mhooton/transitprimer/actions/workflows/tests.yml)
 [![Licence: BSD 3-Clause](https://img.shields.io/badge/licence-BSD%203--Clause-blue)](https://github.com/mhooton/transitprimer/blob/main/LICENSE)
 
-**Learn how exoplanet transits work, and fit your own.** A Python package for students
-meeting transit light curves for the first time, and for the people teaching them.
+**Learn how exoplanet transits work, and fit your own.** Made for an online research course
+in which high-school students discover an exoplanet
+([about the course](https://transitprimer.readthedocs.io/en/latest/about.html)).
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/mhooton/transitprimer/main/docs/_static/transit.gif"
