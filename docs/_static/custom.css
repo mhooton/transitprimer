@@ -4,6 +4,7 @@ html[data-theme="light"] {
   --pst-color-primary-text: #ffffff;
   --pst-color-link: #a8480c;
   --pst-color-link-hover: #14213d;
+  --pst-color-link-higher-contrast: #8a3a08;   /* links in tables */
   --pst-color-secondary: #2f5d8a;
   --pst-color-inline-code: #2f5d8a;
 }
@@ -12,6 +13,7 @@ html[data-theme="dark"] {
   --pst-color-primary-text: #14213d;
   --pst-color-link: #fbaa4f;
   --pst-color-link-hover: #ffc869;
+  --pst-color-link-higher-contrast: #ffc869;
   --pst-color-secondary: #9cc4ea;
   --pst-color-inline-code: #9cc4ea;
 }

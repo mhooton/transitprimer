@@ -51,7 +51,7 @@ html_theme_options = {
     "icon_links": [{"name": "PyPI", "icon": "fa-brands fa-python",
                     "url": "https://pypi.org/project/transitprimer/"}],
     "use_edit_page_button": True,
-    "header_links_before_dropdown": 6,
+    "header_links_before_dropdown": 7,
     "show_toc_level": 2,
     "footer_start": ["copyright"],
     "footer_end": [],
@@ -65,7 +65,7 @@ html_css_files = ["custom.css"]
 html_js_files = ["enlarge.js"]
 html_show_sourcelink = False
 html_sidebars = {"first_fit": [], "guide": [], "api": [], "validation": [],
-                 "changelog": []}
+                 "changelog": [], "about": []}
 html_baseurl = os.environ.get("READTHEDOCS_CANONICAL_URL", "")
 
 # Every figure is drawn at build time by calling the graphic, which draws a

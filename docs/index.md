@@ -6,9 +6,9 @@ myst:
 
 # transitprimer
 
-**Learn how exoplanet transits work, and fit your own.** A Python package for
-students meeting transit light curves for the first time, and for the people
-teaching them.
+**Learn how exoplanet transits work, and fit your own.** Made for an online research
+course in which high-school students discover an exoplanet
+({doc}`about the course <about>`).
 
 ```bash
 pip install "transitprimer[notebook]"
@@ -136,4 +136,5 @@ graphics/index
 API <api>
 Validation <validation>
 changelog
+About <about>
 ```
