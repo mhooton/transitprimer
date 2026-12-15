@@ -46,18 +46,43 @@ def _plain(value):
 
 
 def observables_to_physical(delta_F, t_14, t_23, period, grazing=False):
-    """Convert (delta_F, t_14, t_23, period) to (k, b, a_rs, inc_deg).
+    """Turn what you read off a light curve into the planet's geometry.
 
-    Returns NaN in all four outputs wherever the observables do not describe
-    a real transit: a negative depth, t_23 >= t_14, a flat bottom longer than
-    a central crossing of that depth allows, or a duration longer than half
-    the orbit.
+    The mapping is exact for a circular orbit (Seager & Mallén-Ornelas 2003,
+    equations 7 and 8).
 
-    With ``grazing=False`` (the default) ``t_23`` must be positive, so a
-    grazing transit gives NaN. With ``grazing=True`` a zero or negative
-    ``t_23`` describes a grazing transit (see the module docstring), and
-    ``delta_F`` is still (Rp/R*)**2 even though the dip is shallower than
-    that.
+    Parameters
+    ----------
+    delta_F : float or array
+        Transit depth with no limb darkening, ``(Rp/R*)**2``.
+    t_14 : float or array
+        Total duration, first to fourth contact.
+    t_23 : float or array
+        Flat-bottom duration, second to third contact.
+    period : float or array
+        Orbital period, in the same unit as the durations.
+    grazing : bool
+        With ``False``, ``t_23`` must be positive, so a grazing transit gives
+        NaN. With ``True``, a zero or negative ``t_23`` describes a grazing
+        transit, and ``delta_F`` is still ``(Rp/R*)**2`` even though the dip
+        is shallower than that.
+
+    Returns
+    -------
+    k : float or array
+        Radius ratio, Rp/R*.
+    b : float or array
+        Impact parameter.
+    a_rs : float or array
+        Scaled semi-major axis, a/R*.
+    inc_deg : float or array
+        Orbital inclination in degrees.
+
+    Notes
+    -----
+    All four are NaN where the observables do not describe a real transit: a
+    negative depth, ``t_23 >= t_14``, a flat bottom longer than a central
+    crossing of that depth allows, or a duration longer than half the orbit.
     """
     delta_F, t_14, t_23, period = np.broadcast_arrays(
         np.asarray(delta_F, dtype=float), np.asarray(t_14, dtype=float),
@@ -94,12 +119,29 @@ def observables_to_physical(delta_F, t_14, t_23, period, grazing=False):
 
 
 def physical_to_observables(k, b, a_rs, period, grazing=False):
-    """Convert (k, b, a_rs, period) to (delta_F, t_14, t_23).
+    """Turn the planet's geometry into what you would read off a light curve.
 
-    Durations come back in the unit of ``period``; both are NaN where the
-    planet does not transit at all (b >= 1 + k). Where the transit is grazing
-    (b > 1 - k), ``t_23`` is NaN, or with ``grazing=True`` the negative value
-    described in the module docstring.
+    Parameters
+    ----------
+    k : float or array
+        Radius ratio, Rp/R*.
+    b : float or array
+        Impact parameter.
+    a_rs : float or array
+        Scaled semi-major axis, a/R*.
+    period : float or array
+        Orbital period.
+    grazing : bool
+        What ``t_23`` is for a grazing transit (``b > 1 - k``): NaN, or with
+        ``True`` a negative value.
+
+    Returns
+    -------
+    delta_F : float or array
+        Transit depth with no limb darkening.
+    t_14, t_23 : float or array
+        Total and flat-bottom durations, in the unit of ``period``. Both are
+        NaN where the planet does not transit at all (``b >= 1 + k``).
     """
     k, b, a_rs, period = np.broadcast_arrays(
         np.asarray(k, dtype=float), np.asarray(b, dtype=float),
@@ -128,8 +170,22 @@ def physical_to_observables(k, b, a_rs, period, grazing=False):
 def max_flat_duration(delta_F, t_14, period):
     """Longest t_23 a transit of this depth and total duration can have.
 
-    This is the central-crossing case (b = 0): any real transit has a flat
-    bottom at most this long. Same time unit as ``t_14`` and ``period``.
+    This is the central-crossing case (``b = 0``): any real transit has a flat
+    bottom at most this long.
+
+    Parameters
+    ----------
+    delta_F : float or array
+        Transit depth with no limb darkening, ``(Rp/R*)**2``.
+    t_14 : float or array
+        Total duration, first to fourth contact.
+    period : float or array
+        Orbital period, in the same unit as the durations.
+
+    Returns
+    -------
+    float or array
+        In the unit of ``t_14`` and ``period``.
     """
     k = np.sqrt(delta_F)
     sin14 = np.sin(np.pi * np.asarray(t_14, dtype=float) / period)
@@ -137,16 +193,57 @@ def max_flat_duration(delta_F, t_14, period):
 
 
 def b_from_t23(delta_F, t_14, t_23, period, grazing=False):
-    """Impact parameter b for these observables (the b that
-    ``observables_to_physical`` gives). NaN where they describe no transit."""
+    """Impact parameter for these observables.
+
+    Parameters
+    ----------
+    delta_F : float or array
+        Transit depth with no limb darkening, ``(Rp/R*)**2``.
+    t_14 : float or array
+        Total duration, first to fourth contact.
+    t_23 : float or array
+        Flat-bottom duration, second to third contact.
+    period : float or array
+        Orbital period, in the same unit as the durations.
+    grazing : bool
+        Allow a zero or negative ``t_23``, as in
+        :func:`observables_to_physical`.
+
+    Returns
+    -------
+    float or array
+        The impact parameter, or NaN where they describe no transit.
+    """
     return observables_to_physical(delta_F, t_14, t_23, period, grazing)[1]
 
 
 def orbit_from_b(delta_F, t_14, b, period):
-    """Convert (delta_F, t_14, b, period) to (k, a_rs, inc_deg).
+    """Turn a depth, total duration and impact parameter into the orbit.
 
-    These are the steps the fit takes at every sample, because it uses b in
-    place of t_23:
+    Parameters
+    ----------
+    delta_F : float or array
+        Transit depth with no limb darkening, ``(Rp/R*)**2``.
+    t_14 : float or array
+        Total duration, first to fourth contact.
+    b : float or array
+        Impact parameter.
+    period : float or array
+        Orbital period, in the same unit as the durations.
+
+    Returns
+    -------
+    k : float or array
+        Radius ratio, Rp/R*.
+    a_rs : float or array
+        Scaled semi-major axis, a/R*.
+    inc_deg : float or array
+        Orbital inclination in degrees.
+
+    Notes
+    -----
+    These are the steps the fit takes at every sample, because it uses ``b``
+    in place of ``t_23``::
 
         k        = sqrt(delta_F)
         a sin i  = sqrt((1 + k)**2 - b**2) / sin(pi * t_14 / P)
@@ -154,11 +251,11 @@ def orbit_from_b(delta_F, t_14, b, period):
         cos i    = b / a_rs
 
     The second line is the total duration of a circular orbit (Seager &
-    Mallen-Ornelas 2003), solved for the orbit's size; the third uses
-    b = a_rs cos i. A grazing transit (1 - k < b < 1 + k) needs nothing
-    special. Returns NaN in all three outputs where the values describe no
-    transit: b outside 0 to 1 + k, a depth outside 0 to 1, or a duration
-    longer than half the orbit.
+    Mallén-Ornelas 2003), solved for the orbit's size; the third uses
+    ``b = a_rs cos i``. A grazing transit (``1 - k < b < 1 + k``) needs
+    nothing special. All three are NaN where the values describe no transit:
+    ``b`` outside 0 to ``1 + k``, a depth outside 0 to 1, or a duration longer
+    than half the orbit.
     """
     delta_F, t_14, b, period = np.broadcast_arrays(
         np.asarray(delta_F, dtype=float), np.asarray(t_14, dtype=float),
@@ -175,17 +272,33 @@ def orbit_from_b(delta_F, t_14, b, period):
 
 
 def t23_from_b(delta_F, t_14, b, period, grazing=False):
-    """Flat-bottom duration for a depth, total duration and impact parameter,
-    in the unit of ``t_14`` and ``period``.
+    """Flat-bottom duration for a depth, total duration and impact parameter.
 
-    Second and third contact are where the planet's centre is 1 - k from the
-    star's centre, so (with a sin i from ``orbit_from_b``)
+    Parameters
+    ----------
+    delta_F : float or array
+        Transit depth with no limb darkening, ``(Rp/R*)**2``.
+    t_14 : float or array
+        Total duration, first to fourth contact.
+    b : float or array
+        Impact parameter.
+    period : float or array
+        Orbital period, in the same unit as the durations.
+    grazing : bool
+        What to give for a grazing transit (``b > 1 - k``), which has no flat
+        bottom: NaN, or with ``True`` a negative duration.
+
+    Returns
+    -------
+    float or array
+        In the unit of ``t_14`` and ``period``.
+
+    Notes
+    -----
+    Second and third contact are where the planet's centre is ``1 - k`` from
+    the star's centre, so (with ``a sin i`` from :func:`orbit_from_b`)::
 
         sin(pi * t_23 / P) = sqrt((1 - k)**2 - b**2) / (a sin i)
-
-    For a grazing transit (b > 1 - k) the square root has nothing to take:
-    NaN, or with ``grazing=True`` the negative t_23 described at the top of
-    this module.
     """
     delta_F, t_14, b, period = np.broadcast_arrays(
         np.asarray(delta_F, dtype=float), np.asarray(t_14, dtype=float),

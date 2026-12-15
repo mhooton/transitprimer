@@ -196,11 +196,19 @@ def _draw_stage(stage):
 def mcmc_walkthrough(interactive=None, stage=None, scale=1.0):
     """Step through five moves of an MCMC walker, one stage at a time.
 
-    In a notebook this shows *Back* and *Next* buttons. With
-    ``interactive=False`` every stage is drawn one after another instead, and
-    ``stage=n`` draws just stage n (counting from 1). ``scale`` draws it
-    larger or smaller than the size it was designed at (1); text, lines and
-    markers all scale together, so the layout stays the same.
+    In a notebook this shows *Back* and *Next* buttons.
+
+    Parameters
+    ----------
+    interactive : bool or None
+        ``None`` shows the buttons in a notebook; ``False`` draws every
+        stage one after another instead.
+    stage : int, optional
+        Draw just this stage, counting from 1 to 12.
+    scale : float
+        How large to draw it, relative to the size it was designed at (1).
+        Text, lines and markers all scale together, so the layout stays
+        the same.
     """
     total = n_stages()
     if stage is not None:
@@ -313,7 +321,7 @@ def ephemeris_forecast_figure(sigma_t_minutes=20.0, gap_years=2.0, period=4.0,
 
     Returns
     -------
-    The matplotlib Figure.
+    matplotlib.figure.Figure
     """
     P = period
     (one_sector, s_t0_1, s_P_1), (both, s_t0_2, s_P_2) = _forecast_cases(

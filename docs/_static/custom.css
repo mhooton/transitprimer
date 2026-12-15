@@ -1,0 +1,63 @@
+/* Colours taken from the star and planet in the logo. */
+html[data-theme="light"] {
+  --pst-color-primary: #a8480c;
+  --pst-color-primary-text: #ffffff;
+  --pst-color-link: #a8480c;
+  --pst-color-link-hover: #14213d;
+  --pst-color-secondary: #2f5d8a;
+  --pst-color-inline-code: #2f5d8a;
+}
+html[data-theme="dark"] {
+  --pst-color-primary: #fbaa4f;
+  --pst-color-primary-text: #14213d;
+  --pst-color-link: #fbaa4f;
+  --pst-color-link-hover: #ffc869;
+  --pst-color-secondary: #9cc4ea;
+  --pst-color-inline-code: #9cc4ea;
+}
+
+/* Give the wide figures room. */
+.bd-main .bd-content .bd-article-container { max-width: 64rem; }
+
+/* Line the cards up with the text. */
+.bd-article .sd-container-fluid { padding-left: 0; padding-right: 0; }
+
+/* The gallery: every picture in the same white frame, whatever its shape. */
+.gallery .sd-card-img-top {
+  height: 10.5rem;
+  object-fit: contain;
+  background: #fff;
+  padding: 0.6rem;
+}
+.gallery .sd-card-title { font-size: 1rem; }
+.gallery .sd-card-text { font-size: 0.9rem; }
+
+/* "Open in Colab" */
+.colab-button { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.8rem; }
+
+/* The animations are drawn on white, so keep their controls readable in the
+   dark theme, and never wider than the page. */
+.bd-article .animation {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 auto 1.5rem;
+  padding: 0.5rem;
+  border-radius: 4px;
+  background: #fff;
+  color: #222;
+}
+.bd-article .animation img { max-width: 100%; height: auto; }
+
+/* Keep a table clear of the figure above it. */
+.bd-article .pst-scrollable-table-container { margin-top: 1.25rem; }
+
+/* The tables a fit prints. */
+.bd-article table.dataframe { margin-left: 0; width: auto; }
+.bd-article table.dataframe :is(th, td) { padding: 0.25rem 0.8rem 0.25rem 0; text-align: left; }
+
+/* Click a figure to enlarge it (enlarge.js). */
+img.enlarges { cursor: zoom-in; }
+dialog.enlarged { border: 0; padding: 0; max-width: 96vw; max-height: 96vh; background: #fff; }
+dialog.enlarged::backdrop { background: rgb(0 0 0 / 0.75); }
+dialog.enlarged img { display: block; max-width: 96vw; max-height: 96vh; cursor: zoom-out; }

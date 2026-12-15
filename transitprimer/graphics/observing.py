@@ -31,7 +31,7 @@ def angular_ladder_figure(scale=1.0):
 
     Returns
     -------
-    The matplotlib Figure.
+    matplotlib.figure.Figure
     """
     angles = {                              # name: angular size in arcsec
         'LCO pixel\n0.39″':        0.389,
@@ -90,7 +90,7 @@ def duty_cycle_figure(exposure=26.0, dead_time=25.6, scale=1.0):
 
     Returns
     -------
-    The matplotlib Figure.
+    matplotlib.figure.Figure
     """
     exp, dead = exposure, dead_time
     duty = exp / (exp + dead)
@@ -198,7 +198,9 @@ def differential_photometry_figure(scale=1.0):
 
     Returns
     -------
-    (fig_raw, fig_differential): the two matplotlib Figures.
+    fig_raw, fig_differential : matplotlib.figure.Figure
+        Each star's light curve as measured, and the one divided by the
+        other.
     """
     d = _differential_photometry_data()
     time_hours = d['time_hours']

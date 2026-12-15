@@ -1,44 +1,139 @@
+---
+myst:
+  html_meta:
+    description: A Python package for teaching and learning about exoplanet transits. Fit transit light curves by MCMC, and draw the ideas behind them with interactive graphics.
+---
+
 # transitprimer
 
-A teaching package for exoplanet transits. It does two things:
+**Learn how exoplanet transits work, and fit your own.** A Python package for
+students meeting transit light curves for the first time, and for the people
+teaching them.
 
-- **fits transit light curves by MCMC**, in the quantities you can read
-  straight off a light curve (see {doc}`api`);
-- **draws the ideas behind them**: figures and widgets about what a transit
-  is, how one is found in TESS data, how the light is measured, how a planet
-  is told apart from an impostor, and what a fit tells you.
+```bash
+pip install "transitprimer[notebook]"
+```
+
+::::{grid} 1 1 2 2
+:gutter: 3
+
+:::{grid-item-card} Fit a light curve
+:link: first_fit
+:link-type: doc
+
+Describe the transit in quantities you can read straight off the plot: depth,
+duration, period. The fit returns its answers the same way, and checks for common
+mistakes before you wait for it.
+
+```{card-footer}
+Start with your first fit →
+```
+:::
+
+:::{grid-item-card} See the ideas
+:link: graphics/index
+:link-type: doc
+
+Sixteen figures, widgets and animations: what a transit is, how one is found in
+TESS data, how the light is measured, and how a planet is told apart from an
+impostor.
+
+```{card-footer}
+Browse the graphics →
+```
+:::
+::::
+
+## Watch a transit
+
+```{raw} html
+:file: _generated/sweep_transit.html
+```
+
+This is `interactive_transit()`. In a notebook it has sliders for the planet's size,
+its path across the star and the limb darkening. {doc}`See it with the rest of the
+transit graphics <graphics/transit>`.
+
+## Five questions
+
+::::{grid} 2 2 3 3
+:gutter: 3
+:class-container: gallery
+
+:::{grid-item-card} The transit
+:img-top: _generated/thumb_interactive_phasefold.png
+:img-alt: Thumbnail of interactive_phasefold
+:link: graphics/transit
+:link-type: doc
+
+What does a transiting planet do to the light we see?
+:::
+
+:::{grid-item-card} Finding transits
+:img-top: _generated/thumb_bls_animation.png
+:img-alt: Thumbnail of bls_animation
+:link: graphics/detection
+:link-type: doc
+
+How is a transit found in TESS data?
+:::
+
+:::{grid-item-card} Observing
+:img-top: _generated/thumb_differential_photometry_figure.png
+:img-alt: Thumbnail of differential_photometry_figure
+:link: graphics/observing
+:link-type: doc
+
+How is the light measured?
+:::
+
+:::{grid-item-card} False positives
+:img-top: _generated/thumb_planck_figure.png
+:img-alt: Thumbnail of planck_figure
+:link: graphics/false_positives
+:link-type: doc
+
+Is it really a planet, and on that star?
+:::
+
+:::{grid-item-card} Fitting
+:img-top: _generated/thumb_mcmc_walkthrough.png
+:img-alt: Thumbnail of mcmc_walkthrough
+:link: graphics/fitting
+:link-type: doc
+
+What does a fit tell you, and for how long?
+:::
+
+:::{grid-item-card} Your own light curve
+:img-top: _static/first_fit.png
+:img-alt: A folded transit with its fitted model
+:link: first_fit
+:link-type: doc
+
+Fit a transit from start to finish.
+:::
+::::
+
+## Install
 
 ```bash
 pip install transitprimer              # figures and fitting
 pip install "transitprimer[notebook]"  # plus the interactive widgets
 ```
 
-In a Jupyter or Colab notebook the widgets appear with sliders and buttons.
-Everywhere else, including these pages, each one is drawn as a still: the
-same figure, for the settings given.
-
-Every graphic takes `scale`, which draws it larger or smaller than the size
-it was designed at: `planck_figure(scale=0.6)` is 60% of that size. Text,
-lines and markers all scale together, so the layout stays the same. It
-changes how many pixels the graphic takes on screen, which matters most for
-the widgets and for windows opened from a script; a notebook already shrinks
-a still that is wider than the page.
+It needs Python 3.10 or later. If it helps your teaching or research, please
+[cite it](https://github.com/mhooton/transitprimer/blob/main/CITATION.cff), and
+[say so](https://github.com/mhooton/transitprimer/issues) if something is wrong
+or unclear.
 
 ```{toctree}
-:maxdepth: 1
-:caption: Graphics
+:hidden:
 
-graphics/transit
-graphics/detection
-graphics/observing
-graphics/false_positives
-graphics/fitting
-using_tess
-```
-
-```{toctree}
-:maxdepth: 1
-:caption: Reference
-
-api
+first_fit
+Guide <guide>
+graphics/index
+API <api>
+Validation <validation>
+changelog
 ```

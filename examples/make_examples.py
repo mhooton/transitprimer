@@ -1,5 +1,9 @@
 """Write the example notebooks behind the documentation's "Open in Colab"
-buttons, one per theme. Run from this folder: python3 make_examples.py"""
+buttons: one per theme, and first_fit.ipynb, which is the documentation page
+docs/first_fit.md as a notebook. Run from this folder: python3 make_examples.py"""
+
+import re
+from pathlib import Path
 
 import nbformat
 from nbformat.v4 import new_notebook, new_markdown_cell, new_code_cell
@@ -24,11 +28,16 @@ def intro(title, question, page, note=""):
     return new_markdown_cell(text)
 
 
-def notebook(title, question, page, note, cells):
+def empty():
     nb = new_notebook()
     nb.metadata["kernelspec"] = {"name": "python3", "display_name": "Python 3",
                                  "language": "python"}
     nb.metadata["colab"] = {"provenance": []}
+    return nb
+
+
+def notebook(title, question, page, note, cells):
+    nb = empty()
     nb.cells = [intro(title, question, page, note), INSTALL]
     for markdown, code in cells:
         nb.cells += [new_markdown_cell(markdown), new_code_cell(code)]
@@ -37,7 +46,36 @@ def notebook(title, question, page, note, cells):
     return nb
 
 
+def from_page(path):
+    """A documentation page written as a MyST notebook, as a Jupyter notebook:
+    its text and its code in the same order, with links to other pages made
+    into web addresses."""
+    page = path.read_text()
+    page = re.sub(r"\A---\n.*?\n---\n", "", page, flags=re.S)
+    page = re.sub(r"```\{colab\}.*?\n```\n", "", page, flags=re.S)
+
+    cells = []
+    parts = re.split(r"```\{code-cell\} ipython3\n(.*?)```\n", page, flags=re.S)
+    for i, part in enumerate(parts):
+        if i % 2 == 0:
+            text = re.sub(r"\{doc\}`([^<`]+?)\s+<([\w/]+)>`",
+                          rf"[\1]({DOCS}/en/latest/\2.html)", part).strip()
+            assert "{" not in text, f"MyST markup left over in: {text}"
+            if text:
+                cells.append(new_markdown_cell(text))
+        elif "remove-cell" not in part:
+            part = re.sub(r"\A---\n.*?\n---\n", "", part, flags=re.S)
+            cells.append(new_code_cell(part.strip()))
+    nb = empty()
+    nb.cells = [cells[0], INSTALL] + cells[1:]
+    for i, cell in enumerate(nb.cells):
+        cell.id = f"cell-{i}"
+    return nb
+
+
 NOTEBOOKS = {
+    "first_fit": from_page(Path(__file__).resolve().parent.parent
+                           / "docs" / "first_fit.md"),
     "transit": notebook(
         "The transit", "What does a transiting planet do to the light we see?",
         "transit", PLAY_NOTE, [

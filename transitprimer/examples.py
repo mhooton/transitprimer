@@ -16,12 +16,26 @@ _START, _DAYS, _CADENCE_MIN = 2460000.0, 20.0, 5.0
 
 
 def simulated_transit(seed=7):
-    """A made-up star with a made-up planet: (time, flux, flux_err).
+    """A light curve of a made-up planet, for a first fit.
 
     Twenty days of measurements every five minutes, containing five transits,
     with noise added. Because the planet is invented, the true value of every
-    parameter is known (SIMULATED_TRUTH), which is what makes this a good
-    first test of a fit: you can check the answer.
+    parameter is known (``transitprimer.SIMULATED_TRUTH``), which is what makes
+    this a good first test of a fit: you can check the answer.
+
+    Parameters
+    ----------
+    seed : int
+        Picks the noise. The planet is the same for every seed.
+
+    Returns
+    -------
+    time : ndarray
+        Barycentric Julian Date, in days.
+    flux : ndarray
+        Brightness of the star, about 1 outside the transits.
+    flux_err : ndarray
+        Uncertainty of each flux.
     """
     truth = SIMULATED_TRUTH
     time = _START + np.arange(0.0, _DAYS, _CADENCE_MIN / 1440.0)

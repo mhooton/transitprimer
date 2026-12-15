@@ -1,0 +1,17 @@
+cff-version: 1.2.0
+message: "If you use transitprimer, please cite it as below."
+type: software
+title: "transitprimer: a teaching package for exoplanet transits"
+authors:
+  - family-names: Hooton
+    given-names: Matthew
+version: 0.5.2
+license: BSD-3-Clause
+repository-code: "https://github.com/mhooton/transitprimer"
+url: "https://transitprimer.readthedocs.io"
+keywords:
+  - astronomy
+  - exoplanets
+  - transits
+  - MCMC
+  - teaching

@@ -31,11 +31,15 @@ dependencies = [
 
 [project.optional-dependencies]
 notebook = ["ipywidgets", "ipympl", "tqdm"]
-docs = ["sphinx", "myst-parser", "sphinx-rtd-theme", "ipywidgets", "matplotlib>=3.11"]
-test = ["pytest", "batman-package"]
+docs = ["sphinx", "myst-nb", "pydata-sphinx-theme", "sphinx-design",
+        "sphinx-copybutton", "ipywidgets", "matplotlib>=3.11"]
+# batman imports distutils, which Python 3.12 dropped and setuptools supplies
+test = ["pytest", "batman-package", "setuptools", "nbformat"]
 
 [project.urls]
+Documentation = "https://transitprimer.readthedocs.io"
 Repository = "https://github.com/mhooton/transitprimer"
+Changelog = "https://transitprimer.readthedocs.io/en/latest/changelog.html"
 Issues = "https://github.com/mhooton/transitprimer/issues"
 
 [tool.setuptools]

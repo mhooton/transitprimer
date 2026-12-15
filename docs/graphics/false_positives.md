@@ -11,11 +11,13 @@ can look just like a planet's transit. But the depth of a planet's transit is
 much the same at every wavelength, while a blend's changes, because the stars
 involved have different temperatures.
 
+(g-planck)=
 ## Where stars give out their light
 
 ```{eval-rst}
 .. plot::
    :filename-prefix: false_positives-1
+   :alt: Blackbody spectra of seven types of star, hotter stars peaking at shorter wavelengths, with the g and TESS bands marked.
 
    graphics.planck_figure()
 ```
@@ -24,11 +26,13 @@ involved have different temperatures.
 .. autofunction:: transitprimer.graphics.planck_figure
 ```
 
+(g-depth)=
 ## Depth against wavelength
 
 ```{eval-rst}
 .. plot::
    :filename-prefix: false_positives-2
+   :alt: Eclipse depth against wavelength: a blend's depth changes steeply, while a planet's stays flat.
 
    graphics.depth_vs_wavelength_figure()
 ```
@@ -37,6 +41,7 @@ involved have different temperatures.
 .. autofunction:: transitprimer.graphics.depth_vs_wavelength_figure
 ```
 
+(g-beb)=
 ## Change the stars
 
 In a notebook, sliders set the three temperatures and the pair's distance.
@@ -44,6 +49,7 @@ In a notebook, sliders set the three temperatures and the pair's distance.
 ```{eval-rst}
 .. plot::
    :filename-prefix: false_positives-3
+   :alt: Left, the light each of three stars contributes at each wavelength. Right, the eclipse depth that results.
 
    graphics.beb_explorer()
 ```

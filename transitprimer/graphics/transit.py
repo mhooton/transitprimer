@@ -99,10 +99,13 @@ def interactive_transit(rp=0.121, b=0.30, u=0.0, show_radii=False,
 
     Returns
     -------
-    The widget when live, otherwise the matplotlib Figure.
+    widget or matplotlib.figure.Figure
+        The widget when live, otherwise the still.
 
+    Notes
+    -----
     The vertical scale is exaggerated, and the depth is marked as the
-    geometric depth (Rp/R*)^2 whatever the limb darkening.
+    geometric depth ``(Rp/R*)**2`` whatever the limb darkening.
     """
     live = _widgets.use_widgets(interactive)
     W = _widgets.controls(live)
@@ -716,7 +719,8 @@ def interactive_period(t=None, interactive=None, scale=1.0):
 
     Returns
     -------
-    The widget when live, otherwise the matplotlib Figure.
+    widget or matplotlib.figure.Figure
+        The widget when live, otherwise the still.
     """
 
     live = _widgets.use_widgets(interactive)
@@ -890,7 +894,7 @@ def aRs_figure(scale=1.0):
 
     Returns
     -------
-    The matplotlib Figure.
+    matplotlib.figure.Figure
     """
     from matplotlib.patches import Circle, Arc
     # ------------------------------------------------------------------ parameters
@@ -1133,7 +1137,8 @@ def interactive_phasefold(phase=None, show_dayside=True,
 
     Returns
     -------
-    The widget when live, otherwise the matplotlib Figure.
+    widget or matplotlib.figure.Figure
+        The widget when live, otherwise the still.
     """
     from matplotlib.patches import Polygon
     from matplotlib.collections import LineCollection
