@@ -32,6 +32,11 @@ def planck_function(wavelength, temperature):
     ----------
     wavelength : astropy Quantity (e.g. nm)
     temperature : astropy Quantity (e.g. K)
+
+    Returns
+    -------
+    astropy Quantity
+        Power per unit area, solid angle and wavelength.
     """
     wl = wavelength.to(u.m)
     numerator = 2 * const.h * const.c**2 / wl**5
@@ -54,7 +59,7 @@ def planck_figure(scale=1.0):
 
     Returns
     -------
-    The matplotlib Figure.
+    matplotlib.figure.Figure
     """
     stellar_types = {
         'O (40 000 K)': 40000,
@@ -173,7 +178,7 @@ def depth_vs_wavelength_figure(T_1=5800, R_1=1.0, T_alpha=9000, R_alpha=1.8,
 
     Returns
     -------
-    The matplotlib Figure.
+    matplotlib.figure.Figure
     """
     T_1, T_alpha, T_beta = T_1 * u.K, T_alpha * u.K, T_beta * u.K
     R_1, R_alpha, R_beta = R_1 * u.R_sun, R_alpha * u.R_sun, R_beta * u.R_sun
@@ -366,7 +371,8 @@ def beb_explorer(T1=5800, T_alpha=9000, T_beta=4500, log_dist=1.52,
 
     Returns
     -------
-    The widget when live, otherwise the matplotlib Figure.
+    widget or matplotlib.figure.Figure
+        The widget when live, otherwise the still.
     """
     if not _widgets.use_widgets(interactive):
         return _draw_blend(T1, T_alpha, T_beta, log_dist)

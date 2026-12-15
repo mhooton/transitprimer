@@ -355,7 +355,7 @@ def test_example_notebooks_are_up_to_date():
 
 
 @pytest.mark.parametrize("name", ["transit", "detection", "observing",
-                                  "false_positives", "fitting"])
+                                  "false_positives", "fitting", "first_fit"])
 def test_example_notebook_runs(name):
     nbformat = pytest.importorskip("nbformat")
     nb = nbformat.read(EXAMPLES / f"{name}.ipynb", as_version=4)
@@ -391,3 +391,32 @@ def test_docs_plots_go_through_eval_rst_with_their_own_filenames():
         assert len(found) == n_plots, page.name
         prefixes += found
     assert prefixes and len(prefixes) == len(set(prefixes))
+
+
+def test_every_docs_picture_is_described():
+    # for screen readers; the default would be the picture's file name
+    import re
+    for page in sorted((DOCS / "graphics").glob("*.md")):
+        text = page.read_text()
+        assert text.count(".. plot::") == len(
+            re.findall(r"^   :alt: \S.{30,}$", text, flags=re.M)), page.name
+    page = (DOCS / "first_fit.md").read_text()
+    plots = re.findall(r"^fit\.plot_\w+", page, flags=re.M)
+    assert len(plots) == len(re.findall(r"^    alt: \S.{30,}$", page, flags=re.M))
+
+
+def test_the_gallery_shows_every_graphic():
+    import re
+    page = (DOCS / "graphics" / "index.md").read_text()
+    shown = re.findall(r"thumb_(\w+)\.png", page)
+    assert sorted(shown) == sorted(GRAPHICS)
+    targets = "".join(p.read_text() for p in (DOCS / "graphics").glob("*.md"))
+    for target in re.findall(r"^:link: (g-\w+)$", page, flags=re.M):
+        assert f"({target})=" in targets, target
+
+
+def test_the_citation_and_changelog_name_this_version():
+    root = DOCS.parent
+    version = transitprimer.__version__
+    assert f"\nversion: {version}\n" in (root / "CITATION.cff").read_text()
+    assert f"\n## {version}\n" in (root / "CHANGELOG.md").read_text()

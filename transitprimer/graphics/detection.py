@@ -117,7 +117,8 @@ def interactive_injection(star="HD 209458", planet="HD 209458 b", double=False,
 
     Returns
     -------
-    The widget when live, otherwise the matplotlib Figure.
+    widget or matplotlib.figure.Figure
+        The widget when live, otherwise the still.
     """
     sigmas, t_sim_2x, n_one, noise_sim_2x = _simulated_sectors()
     depths = _planet_depths()
@@ -236,7 +237,7 @@ def fold_figure(scale=1.0):
 
     Returns
     -------
-    The matplotlib Figure.
+    matplotlib.figure.Figure
     """
     time_hd, flux_hd, P_true, t0_true = _simulated_lightcurve()
 
@@ -297,7 +298,7 @@ def wrong_period_figure(wrong_period=3.0, scale=1.0):
 
     Returns
     -------
-    The matplotlib Figure.
+    matplotlib.figure.Figure
     """
     time_hd, flux_hd, P_true, t0_true = _simulated_lightcurve()
     P_wrong = wrong_period
@@ -360,9 +361,10 @@ def bls_animation(frame=None, scale=1.0):
 
     Returns
     -------
-    With ``frame``, the matplotlib Figure. Otherwise the animation as
-    HTML/JavaScript: an ``IPython.display.HTML`` object (displayed by a
-    notebook) where IPython is available, or the HTML text itself.
+    matplotlib.figure.Figure or IPython.display.HTML or str
+        The figure if you gave ``frame``. Otherwise the animation, as an
+        object a notebook displays, or as HTML text where IPython is not
+        installed.
     """
     from astropy.timeseries import BoxLeastSquares
 

@@ -145,6 +145,18 @@ class TransitFit:
     to the planet and the star. Each light curve gets its own ``offset`` and
     ``error_scale``, because those belong to the observation: they are named
     ``offset_<name>`` and ``error_scale_<name>``.
+
+    Parameters
+    ----------
+    time : array
+        Times of the measurements, in days (usually BJD).
+    flux : array
+        Brightness of the star, normalised to about 1 outside the transits.
+    flux_err : array
+        Uncertainty of each flux. Points where any of the three is missing or
+        not a number are left out.
+    sector : array of str, optional
+        Which light curve each point belongs to, when there are several.
     """
 
     def __init__(self, time, flux, flux_err, sector=None):
@@ -219,8 +231,18 @@ class TransitFit:
     # ------------------------------------------------------------------ data
     @classmethod
     def from_csv(cls, path):
-        """Read a light curve with columns time, flux, flux_err (a header line
-        is fine, with or without a leading '#')."""
+        """Read a light curve from a file.
+
+        Parameters
+        ----------
+        path : str or path
+            A comma-separated file with the columns time, flux, flux_err. A
+            header line is fine, with or without a leading ``#``.
+
+        Returns
+        -------
+        TransitFit
+        """
         try:
             data = np.loadtxt(path, delimiter=",", comments="#")
         except ValueError:
@@ -231,11 +253,20 @@ class TransitFit:
 
     @classmethod
     def from_csvs(cls, paths):
-        """Read several light curves of the same star, each a file like the
-        one ``from_csv`` reads. ``paths`` is {name: path}, or a list of paths
-        (each file's name, without its extension, is then used as its name).
-        The names appear in the parameter names, as ``offset_<name>`` and
-        ``error_scale_<name>``."""
+        """Read several light curves of the same star.
+
+        Parameters
+        ----------
+        paths : dict or list
+            ``{name: path}``, each path a file like the one :meth:`from_csv`
+            reads. With a list of paths, each file's name without its
+            extension is used as its name. The names appear in the parameter
+            names, as ``offset_<name>`` and ``error_scale_<name>``.
+
+        Returns
+        -------
+        TransitFit
+        """
         import os
         if not isinstance(paths, dict):
             paths = {os.path.splitext(os.path.basename(str(p)))[0]: p
@@ -254,18 +285,30 @@ class TransitFit:
     def set_prior(self, name, value, lower, upper):
         """Set the starting value and the allowed range of one parameter.
 
-        Durations (t_14, t_23) are in hours, t0 and P in days, unless you pass
-        astropy Quantities, which are converted for you.
+        Parameters
+        ----------
+        name : str
+            One of ``t0``, ``P``, ``delta_F``, ``t_14``, ``t_23``, ``u1``,
+            ``u2``, ``offset`` and ``error_scale``. The first five have no
+            default, so you must set them.
+        value : float or astropy Quantity
+            Where the fit starts.
+        lower, upper : float or astropy Quantity
+            The range the fit may explore.
+
+        Notes
+        -----
+        Plain numbers are in days for ``t0`` and ``P`` and in hours for
+        ``t_14`` and ``t_23``. astropy Quantities are converted for you.
 
         Your limits on ``t_23`` are kept exactly, but between them the fit
         treats every impact parameter b as equally likely, not every value of
-        ``t_23`` (see the top of this module for why).
+        ``t_23``.
 
         A transit normally needs ``t_23`` above zero. Give ``t_23`` a negative
         lower bound and the fit also explores grazing transits, where the
-        planet never moves fully onto the star: those are the negative values
-        (see ``transitprimer.observables``). The further below zero the bound,
-        the slighter the grazes it allows.
+        planet never moves fully onto the star: those are the negative values.
+        The further below zero the bound, the slighter the grazes it allows.
         """
         if name in ("offset", "error_scale") and name not in self.names:
             # several light curves: the same prior for each one's own term
@@ -283,15 +326,29 @@ class TransitFit:
     def set_priors_from_csv(self, path, filled=None):
         """Set priors from a table, with your own numbers for its blanks.
 
-        The file has the columns name, value, lower, upper and one row per
-        parameter. A cell holds a number or a placeholder (<VALUE>, <LOWER>
-        or <UPPER>). ``filled`` supplies the rows that have placeholders, as
-        {name: {"value": ..., "lower": ..., "upper": ...}} or
-        {name: (value, lower, upper)}; entries left as None are ignored.
+        Parameters
+        ----------
+        path : str or path
+            A comma-separated file with the columns name, value, lower, upper
+            and one row per parameter. A cell holds a number or a placeholder:
+            ``<VALUE>``, ``<LOWER>`` or ``<UPPER>``.
+        filled : dict, optional
+            The rows that have placeholders, as
+            ``{name: {"value": ..., "lower": ..., "upper": ...}}`` or
+            ``{name: (value, lower, upper)}``. Entries left as None are
+            ignored.
 
-        Nothing is set unless ``filled`` covers exactly the rows the file
-        leaves open: a ValueError lists what is missing and what should have
-        been left alone. Returns the names of the rows you were asked to set.
+        Returns
+        -------
+        list of str
+            The names of the rows you were asked to set.
+
+        Raises
+        ------
+        ValueError
+            If ``filled`` does not cover exactly the rows the file leaves
+            open. The message lists what is missing and what should have been
+            left alone, and nothing is set.
         """
         with open(path, newline="") as handle:
             rows = [{(k or "").strip().lstrip("#").strip(): (v or "").strip()
@@ -337,7 +394,7 @@ class TransitFit:
 
     @property
     def priors(self):
-        """The current priors as {name: (value, lower, upper)}."""
+        """The current priors, as ``{name: (value, lower, upper)}``."""
         return dict(self._priors)
 
     @property
@@ -379,7 +436,19 @@ class TransitFit:
         return self.sector_index[np.where(nearer_left, right - 1, right)]
 
     def transit_only(self, theta, time=None):
-        """The model transit with no offset: flux 1 outside the transits."""
+        """The model transit with no offset: flux 1 outside the transits.
+
+        Parameters
+        ----------
+        theta : array
+            One value per parameter, in the order of ``fit.names``.
+        time : array, optional
+            Times to evaluate it at; your data's own if not given.
+
+        Returns
+        -------
+        ndarray
+        """
         physical = self._physical(theta)
         if physical is None:
             raise ValueError("These values do not describe a real transit.")
@@ -390,14 +459,37 @@ class TransitFit:
 
     def offsets(self, theta, time=None):
         """The flux offset that applies at each time (each light curve has
-        its own)."""
+        its own).
+
+        Parameters
+        ----------
+        theta : array
+            One value per parameter, in the order of ``fit.names``.
+        time : array, optional
+            Times to evaluate it at; your data's own if not given.
+
+        Returns
+        -------
+        ndarray
+        """
         theta = np.asarray(theta, dtype=float)
         sector = self.sector_index if time is None else self._sector_of(time)
         return theta[self._i_offset][sector]
 
     def model_flux(self, theta, time=None):
-        """The model light curve for a parameter vector (in the order of
-        ``fit.names``), each light curve's own offset included."""
+        """The model light curve, each light curve's own offset included.
+
+        Parameters
+        ----------
+        theta : array
+            One value per parameter, in the order of ``fit.names``.
+        time : array, optional
+            Times to evaluate it at; your data's own if not given.
+
+        Returns
+        -------
+        ndarray
+        """
         return self.transit_only(theta, time) + self.offsets(theta, time)
 
     def log_prior(self, theta, lower, upper):
@@ -405,7 +497,14 @@ class TransitFit:
 
         This is the "where" of the prior: your limits, a star that is bright
         everywhere, and a real transit. Its "how likely" is flat in what the
-        walkers step in, b rather than t_23 (see the top of this module)."""
+        walkers step in, ``b`` rather than ``t_23``.
+
+        Parameters
+        ----------
+        theta, lower, upper : array
+            The parameter values and their limits, in the order of
+            ``fit.names``.
+        """
         if np.any(theta < lower) or np.any(theta > upper):
             return -np.inf
         u1, u2 = theta[5], theta[6]
@@ -429,8 +528,15 @@ class TransitFit:
                              + np.log(2.0 * np.pi * sigma ** 2))
 
     def log_probability(self, theta, lower, upper):
-        """Log-likelihood of a parameter vector (with t_23) where your priors
-        allow it, -inf where they do not."""
+        """Log-likelihood of a parameter vector where your priors allow it,
+        -inf where they do not.
+
+        Parameters
+        ----------
+        theta, lower, upper : array
+            The parameter values and their limits, in the order of
+            ``fit.names`` (with ``t_23``).
+        """
         if not np.isfinite(self.log_prior(theta, lower, upper)):
             return -np.inf
         return self._log_likelihood(theta, self._physical(theta))
@@ -517,13 +623,22 @@ class TransitFit:
 
     def check(self, verbose=True, measured_to=None):
         """Look for mistakes that would waste a fit, and say how to fix them.
-        Returns True if there are no problems (warnings do not count).
 
-        ``measured_to`` is optional: {name: precision}, saying how well the
-        measurement behind a starting value is known (in the parameter's own
-        unit, or as an astropy Quantity). A prior that is narrower than that
-        on either side of its middle gets a warning, because the data you
-        started from cannot justify it.
+        Parameters
+        ----------
+        verbose : bool
+            Print what was found.
+        measured_to : dict, optional
+            ``{name: precision}``: how well the measurement behind a starting
+            value is known, in the parameter's own unit or as an astropy
+            Quantity. A prior narrower than that on either side of its middle
+            gets a warning, because the data you started from cannot justify
+            it.
+
+        Returns
+        -------
+        bool
+            True if there are no problems. Warnings do not count.
         """
         problems, warnings, notes = [], [], []
         pri = self._priors
@@ -725,17 +840,35 @@ class TransitFit:
             progress=True, near_transit=True):
         """Run the MCMC.
 
-        A warm-up comes first (two rounds of ``warmup`` steps, not kept) so
-        the walkers find the transit. Then ``steps`` steps are recorded, and
-        the first ``burn`` of those (a third, by default) are left out of the
+        A warm-up comes first, so the walkers find the transit. Then the
+        steps are recorded, and the first part of those is left out of the
         results.
 
-        With ``near_transit`` (the default) only the data within a few hours
-        of each transit are fitted, so the out-of-transit level is measured
-        next to the transits rather than averaged over the whole light curve.
+        Parameters
+        ----------
+        steps : int
+            How many steps to record.
+        burn : int, optional
+            How many of the recorded steps to leave out of the results. A
+            third of them by default.
+        walkers : int, optional
+            40 by default, or two more than twice the number of parameters
+            when several light curves make that larger.
+        warmup : int
+            Length of each of the two warm-up rounds, which are not kept.
+        seed : int, optional
+            Give a number to get the same result every time.
+        progress : bool
+            Print what is happening, with progress bars.
+        near_transit : bool
+            Fit only the data within a few hours of each transit, so the
+            out-of-transit level is measured next to the transits rather than
+            averaged over the whole light curve.
 
-        ``walkers`` defaults to 40, or to two more than twice the number of
-        parameters when several light curves make that larger.
+        Returns
+        -------
+        TransitFit
+            The fit itself, now holding the results.
         """
         import emcee
 
@@ -846,8 +979,8 @@ class TransitFit:
 
     @property
     def samples(self):
-        """Kept samples as {name: astropy Quantity array}: the posterior of
-        each parameter, ready for your own calculations."""
+        """The posterior of each parameter, ready for your own calculations:
+        a dictionary ``{name: astropy Quantity array}`` of the kept samples."""
         flat = self.flat_chain
         return {name: flat[:, i] * self.units[name]
                 for i, name in enumerate(self.names)}
@@ -866,7 +999,14 @@ class TransitFit:
             return rows
 
     def summary(self):
-        """Median and 68% interval of every fitted parameter."""
+        """Median and 68% interval of every fitted parameter.
+
+        Returns
+        -------
+        pandas.DataFrame
+            One row per parameter. The ``prior edge`` column says if the
+            result is pressed against one of your limits.
+        """
         flat = self.flat_chain
         _, lower, upper = self._prior_arrays()
         rows = []
@@ -888,21 +1028,36 @@ class TransitFit:
                                   "unit", "prior edge", "meaning"])
 
     def derived(self, r_star=None, t_eff=None, seed=0):
-        """Posterior of the physical parameters, from the exact geometry:
-        {name: astropy Quantity array} for k, b, a_rs and inc.
+        """Posterior of the physical parameters, from the exact geometry.
 
-        Those four need nothing but the light curve. Give the star's radius
-        ``r_star`` (in solar radii) and the planet's radius ``Rp`` and orbital
-        distance ``a`` are added; give its effective temperature ``t_eff``
-        (in kelvin) as well and so is the equilibrium temperature ``T_eq``.
-        Each is a single value, (value, uncertainty) or (value, minus, plus);
-        astropy Quantities work too. With an uncertainty, every sample gets
-        its own randomly drawn star, so the star's uncertainty is carried
-        into the results.
+        The radius ratio ``k``, impact parameter ``b``, scaled semi-major axis
+        ``a_rs`` and inclination ``inc`` need nothing but the light curve. The
+        star's radius adds the planet's radius ``Rp`` and orbital distance
+        ``a``, and its temperature adds the equilibrium temperature ``T_eq``.
 
-        ``T_eq`` assumes the planet reflects nothing (zero albedo) and
-        spreads its heat evenly over its whole surface:
-        T_eq = T_eff * sqrt(R* / (2 a)).
+        Parameters
+        ----------
+        r_star : float or tuple, optional
+            The star's radius in solar radii: a value, ``(value,
+            uncertainty)`` or ``(value, minus, plus)``. astropy Quantities
+            work too. With an uncertainty, every sample gets its own randomly
+            drawn star, so the star's uncertainty is carried into the results.
+        t_eff : float or tuple, optional
+            The star's effective temperature in kelvin, given the same way.
+            It needs ``r_star`` as well.
+        seed : int
+            Picks the random stars.
+
+        Returns
+        -------
+        dict
+            ``{name: astropy Quantity array}``, one value per kept sample.
+
+        Notes
+        -----
+        ``T_eq`` assumes the planet reflects nothing (zero albedo) and spreads
+        its heat evenly over its whole surface:
+        ``T_eq = T_eff * sqrt(R* / (2 a))``.
         """
         flat = self.flat_sampled_chain                  # b is sampled directly
         b = flat[:, _B]
@@ -925,8 +1080,18 @@ class TransitFit:
         return out
 
     def derived_summary(self, r_star=None, t_eff=None, seed=0):
-        """Median and 68% interval of the derived physical parameters (see
-        ``derived`` for ``r_star`` and ``t_eff``)."""
+        """Median and 68% interval of the derived physical parameters.
+
+        Parameters
+        ----------
+        r_star, t_eff, seed
+            As for :meth:`derived`.
+
+        Returns
+        -------
+        pandas.DataFrame
+            One row per parameter.
+        """
         meaning = {"k": "radius ratio Rp/R*", "b": "impact parameter",
                    "a_rs": "scaled semi-major axis a/R*",
                    "inc": "orbital inclination",
@@ -966,33 +1131,84 @@ class TransitFit:
 
     def plot_data(self, start=None, end=None):
         """Your light curve as observed, with no model: the plot to read your
-        starting values from. ``start`` and ``end`` zoom in, in the numbers
-        on the time axis. Several light curves are drawn one above the
-        other."""
+        starting values from. Several light curves are drawn one above the
+        other.
+
+        Parameters
+        ----------
+        start, end : float, optional
+            Zoom in on this stretch, in the numbers on the time axis.
+
+        Returns
+        -------
+        matplotlib.figure.Figure
+        """
         from . import plots
         return plots.plot_data(self, start=start, end=end)
 
     def plot_initial_guess(self, view="all"):
-        """Your starting values against the data. ``view`` picks one of
-        "lightcurve", "transits" or "folded"; the default draws all three."""
+        """Your starting values against the data.
+
+        Parameters
+        ----------
+        view : str
+            ``"lightcurve"``, ``"transits"`` or ``"folded"``, or ``"all"`` for
+            all three.
+
+        Returns
+        -------
+        matplotlib.figure.Figure or list of them
+        """
         return self._views(self._start(), 0, "Initial guess", view)
 
     def plot_fit(self, view="all", draws=30):
-        """The fitted model against the data, in the same three views. The
-        faint lines are ``draws`` models picked at random from your samples."""
+        """The fitted model against the data.
+
+        Parameters
+        ----------
+        view : str
+            As for :meth:`plot_initial_guess`.
+        draws : int
+            How many faint lines to draw, each a model picked at random from
+            your samples.
+
+        Returns
+        -------
+        matplotlib.figure.Figure or list of them
+        """
         self._need_run()
         return self._views(self.median, draws, "Fitted model", view)
 
     def plot_chains(self, sampled=False):
-        """Every walker's path through each parameter. With ``sampled=True``
-        the panels show what the walkers step in, b in place of t_23."""
+        """Every walker's path through each parameter.
+
+        Parameters
+        ----------
+        sampled : bool
+            Show what the walkers step in: ``b`` in place of ``t_23``.
+
+        Returns
+        -------
+        matplotlib.figure.Figure
+        """
         from . import plots
         self._need_run()
         return plots.plot_chains(self, sampled=sampled)
 
     def plot_corner(self, parameters=None, sampled=False):
-        """Every pair of parameters against each other. ``parameters`` picks
-        some by name; with ``sampled=True`` b replaces t_23."""
+        """Every pair of parameters against each other.
+
+        Parameters
+        ----------
+        parameters : list of str, optional
+            Show only these, by name.
+        sampled : bool
+            Show what the walkers step in: ``b`` in place of ``t_23``.
+
+        Returns
+        -------
+        matplotlib.figure.Figure
+        """
         from . import plots
         self._need_run()
         return plots.plot_corner(self, parameters=parameters, sampled=sampled)

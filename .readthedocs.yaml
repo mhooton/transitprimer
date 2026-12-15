@@ -1,6 +1,8 @@
 # Read the Docs build: install the package with its docs extra, then build
 # the Sphinx site in docs/. Every figure on the site is drawn during the build
-# by calling the graphic itself, so a graphic that cannot draw fails the build.
+# by calling the graphic itself, and first_fit.md is run as a notebook. Any
+# warning fails the build, because a figure that cannot be drawn is only a
+# warning to Sphinx and would otherwise go missing from the page.
 version: 2
 
 build:
@@ -10,6 +12,7 @@ build:
 
 sphinx:
   configuration: docs/conf.py
+  fail_on_warning: true
 
 python:
   install:
