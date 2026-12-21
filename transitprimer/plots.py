@@ -1,6 +1,9 @@
 """Plots for TransitFit. matplotlib only; `corner` is needed for plot_corner."""
 
+import io
+
 import numpy as np
+import matplotlib
 import matplotlib.pyplot as plt
 from matplotlib.ticker import (ScalarFormatter, MaxNLocator,
                                AutoMinorLocator)
@@ -10,6 +13,72 @@ from .fit import _rounded
 _HOURS = 24.0
 _PPM = 1e6
 DATA, BINNED, MODEL = "0.72", "k", "C3"
+
+# Colours kept when a figure is shown in a notebook. These plots use only a
+# handful, so a palette this size looks the same as full colour.
+_PALETTE_COLOURS = 64
+
+
+def _inline_backend():
+    """True in a notebook whose figures are drawn as pictures (Colab, Jupyter)."""
+    return "inline" in matplotlib.get_backend().lower()
+
+
+def _inline_formats():
+    """The picture formats the notebook has been asked for: {"png"} unless
+    the user changed it, e.g. with %config InlineBackend.figure_format."""
+    try:
+        from matplotlib_inline.config import InlineBackend
+        formats = InlineBackend.instance().figure_formats
+        return {str(f).lower() for f in formats} or {"png"}
+    except Exception:
+        return {"png"}
+
+
+def _palette_png(fig, scale=1):
+    """The figure as the notebook would draw it (same dpi, same tight crop),
+    with its colours reduced to a palette. The chains and corner plots in
+    full colour take 1-2 MB each in a saved notebook; this takes about a
+    third of that, and the notebook stays small enough to save over a slow
+    connection. ``scale=2`` draws at twice the dpi, for retina display."""
+    from PIL import Image
+    buffer = io.BytesIO()
+    fig.savefig(buffer, format="png", dpi=fig.dpi * scale, bbox_inches="tight",
+                facecolor=fig.get_facecolor(), edgecolor=fig.get_edgecolor())
+    image = Image.open(buffer)
+    image.load()
+    if image.mode == "RGBA" and image.getchannel("A").getextrema()[0] == 255:
+        image = image.convert("RGB")
+    if image.mode == "RGB":
+        small = image.quantize(colors=_PALETTE_COLOURS,
+                               method=Image.Quantize.MEDIANCUT)
+    else:
+        small = image.quantize(colors=_PALETTE_COLOURS,
+                               method=Image.Quantize.FASTOCTREE)
+    out = io.BytesIO()
+    small.save(out, format="PNG", optimize=True)
+    return out.getvalue()
+
+
+def _show(fig):
+    """Show a finished figure. In a notebook drawing PNGs (the default, or
+    retina) it goes in as a reduced-colour PNG; a notebook set to another
+    format (SVG, PDF), anywhere else, or anything failing: plt.show() as
+    before."""
+    if _inline_backend():
+        formats = _inline_formats()
+        if formats <= {"png", "retina", "png2x"}:
+            retina = bool(formats & {"retina", "png2x"})
+            try:
+                from IPython.display import Image, display
+                data = _palette_png(fig, scale=2 if retina else 1)
+            except Exception:
+                pass
+            else:
+                display(Image(data=data, format="png", retina=retina))
+                plt.close(fig)
+                return
+    plt.show()
 
 
 def _valid(fit, theta):
@@ -147,7 +216,7 @@ def plot_data(fit, start=None, end=None, title=None):
                     else "your data as observed, with no model")
                  + f"   (BJD = {reference} + the number on the time axis)",
                  fontsize=10)
-    plt.show()
+    _show(fig)
     return fig
 
 
@@ -175,7 +244,7 @@ def _plot_data_sectors(fit, title=None):
     fig.supylabel("Normalised flux", fontsize=10)
     fig.suptitle((title + "\n" if title else "")
                  + "your data as observed, with no model", fontsize=10)
-    plt.show()
+    _show(fig)
     return fig
 
 
@@ -222,7 +291,7 @@ def _plot_lightcurve_sectors(fit, theta, draws=0, title=None):
     fig.suptitle((title + "\n" if title else "")
                  + "red ticks: where the model predicts each transit, "
                    "numbered from the one at t0", fontsize=10)
-    plt.show()
+    _show(fig)
     return fig
 
 
@@ -272,7 +341,7 @@ def plot_lightcurve(fit, theta, draws=0, title=None):
     ax.set_title((title + "\n" if title else "")
                  + "red ticks: where the model predicts each transit",
                  fontsize=10, pad=16)
-    plt.show()
+    _show(fig)
     return fig
 
 
@@ -326,7 +395,7 @@ def plot_folded(fit, theta, draws=0, title=None, window=None, n_bins=40):
     scatter = np.std(resid[near]) if near.any() else 1e-3
     bottom.set_ylim(-4 * scatter, 4 * scatter)
     fig.align_ylabels([top, bottom])
-    plt.show()
+    _show(fig)
     return fig
 
 
@@ -389,7 +458,7 @@ def plot_per_transit(fit, theta, draws=0, title=None, window=None,
     fig.supylabel("Normalised flux", fontsize=10)
     if title:
         fig.suptitle(title)
-    plt.show()
+    _show(fig)
     return fig
 
 
@@ -415,7 +484,7 @@ def plot_chains(fit, sampled=False):
     axes[-1].set_xlabel("Step")
     axes[-1].set_xlim(0, steps)
     fig.align_ylabels(axes)
-    plt.show()
+    _show(fig)
     return fig
 
 
@@ -467,5 +536,5 @@ def plot_corner(fit, parameters=None, sampled=False):
     # room for the axis titles, which corner otherwise pushes off the page
     margin = 0.55 / fig.get_size_inches()[0] + 0.035
     fig.subplots_adjust(left=margin, bottom=margin)
-    plt.show()
+    _show(fig)
     return fig
