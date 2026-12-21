@@ -2,8 +2,12 @@
 
 ## 0.5.2
 
-Documentation, with no change to what the package does.
+Documentation, and smaller figures in notebooks.
 
+- In a notebook, the fit's plots are stored as 64-colour PNGs instead of full-colour
+  ones, with the same size and look. The chains and corner plots take about a third of
+  the space they did, so notebooks still save over a slow connection. Outside a
+  notebook, figures are shown as before. (Also released for the 0.4 line as 0.4.1.)
 - [A worked fit](https://transitprimer.readthedocs.io/en/latest/first_fit.html), from raw
   light curve to planet, whose output is produced by running the page's own code. It
   also opens in Colab.
@@ -39,6 +43,14 @@ Documentation, with no change to what the package does.
 - `mcmc_walkthrough` lives in `transitprimer.graphics.fitting`. Importing
   `transitprimer.walkthrough` still works.
 - The `notebook` extra adds ipympl.
+
+## 0.4.1
+
+21 December 2026
+
+- In a notebook, the fit's plots are stored as 64-colour PNGs instead of full-colour
+  ones, with the same size and look, so notebooks pinned to the 0.4 line still save
+  over a slow connection.
 
 ## 0.4.0
 
